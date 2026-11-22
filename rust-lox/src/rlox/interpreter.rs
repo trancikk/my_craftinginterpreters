@@ -27,6 +27,8 @@ pub enum RloxError {
     EOF,
     #[error("Resolver Error: Unexpected Token `{0:?}`")]
     ResolverError(Token),
+    #[error("Resolver Error: Unused Identifier `{0:?}`")]
+    ResolverUnusedIdentifier(Vec<Token>),
 }
 
 impl RLox {
