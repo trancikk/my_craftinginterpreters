@@ -9,7 +9,7 @@ use crate::rlox::parser::{
 };
 use crate::rlox::token::TokenType::{And, Or, Plus};
 use crate::rlox::token::{Token, TokenType};
-use std::fmt::{Debug, Display, Formatter, Pointer};
+use std::fmt::{Debug, Display, Formatter};
 use std::ops::Neg;
 use std::rc::Rc;
 use thiserror::Error;

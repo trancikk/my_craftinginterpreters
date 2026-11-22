@@ -6,6 +6,11 @@ use std::collections::HashMap;
 
 pub struct Resolver {
     scopes: Vec<HashMap<String, Identifier>>,
+    pub config: ResolverConfig,
+}
+
+pub struct ResolverConfig {
+    pub report_unused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +30,9 @@ impl Resolver {
     pub fn new() -> Resolver {
         Resolver {
             scopes: vec![HashMap::new()],
+            config: ResolverConfig {
+                report_unused: false,
+            },
         }
     }
 
@@ -33,9 +41,11 @@ impl Resolver {
     }
 
     fn end_scope(&mut self) -> Result<(), RloxError> {
-        if let Some(scope) = self.scopes.pop() {
+        if let Some(scope) = self.scopes.pop()
+            && self.config.report_unused
+        {
             let mut unused_identifiers = vec![];
-            for (_var, identifier) in scope.iter() {
+            for identifier in scope.values() {
                 if !identifier.is_used {
                     unused_identifiers.push(identifier);
                 }
@@ -68,10 +78,7 @@ impl Resolver {
                 self.define(name);
             }
             Statement::BlockStatement(block) => {
-                self.begin_scope();
-                let res = self.resolve_block(block);
-                self.end_scope()?;
-                res?
+                self.in_scope(|resolver| resolver.resolve_block(block))?
             }
             Statement::IfStatement {
                 expr,
@@ -83,6 +90,7 @@ impl Resolver {
                 if let Some(else_st) = else_stmnt {
                     self.resolve_statement(else_st)?
                 }
+
             }
             Statement::WhileStatement { expr, body } => {
                 self.resolve_expression(expr)?;
@@ -97,15 +105,25 @@ impl Resolver {
             Statement::FunctionStatement { name, args, body } => {
                 self.declare_and_define(&name.token)?;
 
-                self.begin_scope();
-                for arg in args {
-                    self.declare_and_define(arg)?;
-                }
-                self.resolve_block(body)?;
-                self.end_scope();
+                self.in_scope(|resolver| {
+                    for arg in args {
+                        resolver.declare_and_define(arg)?;
+                    }
+                    resolver.resolve_block(body)
+                })?
             }
         }
         Ok(())
+    }
+
+    fn in_scope(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<(), RloxError>,
+    ) -> Result<(), RloxError> {
+        self.begin_scope();
+        let res = f(self);
+        let end_res = self.end_scope();
+        res.and(end_res)
     }
 
     fn resolve_identifier(&mut self, ident: &mut IdentifierExpr) -> Result<(), RloxError> {
@@ -269,10 +287,38 @@ mod tests {
         Ok(expression)
     }
 
+    fn resolve_expression_with_config(
+        source: &str,
+        config: ResolverConfig,
+    ) -> Result<Expr, RloxError> {
+        let mut expression = parse_expression(source);
+        let mut resolver = Resolver::new();
+        resolver.config = config;
+        resolver.resolve_expression(&mut expression)?;
+        Ok(expression)
+    }
+
     fn resolve_statement(source: &str) -> Result<Statement, RloxError> {
         let mut statement = parse_statement(source);
         Resolver::new().resolve_statement(&mut statement)?;
         Ok(statement)
+    }
+
+    fn resolve_statement_with_config(
+        source: &str,
+        config: ResolverConfig,
+    ) -> Result<Statement, RloxError> {
+        let mut statement = parse_statement(source);
+        let mut resolver = Resolver::new();
+        resolver.config = config;
+        resolver.resolve_statement(&mut statement)?;
+        Ok(statement)
+    }
+
+    fn report_unused() -> ResolverConfig {
+        ResolverConfig {
+            report_unused: true,
+        }
     }
 
     fn expression_references(expression: &Expr, references: &mut Vec<(String, Resolution)>) {
@@ -461,7 +507,6 @@ mod tests {
                 fun read() { observed = value; }
                 read();
                 var value = "block";
-                value;
                 read();
             }"#,
         )
@@ -542,10 +587,7 @@ mod tests {
 
     #[test]
     fn reading_local_variable_in_its_own_initializer_is_error() {
-        let mut resolver = Resolver::new();
-        resolver.begin_scope();
-        let mut declaration = parse_statement("var value = value;");
-        let error = resolver.resolve_statement(&mut declaration).unwrap_err();
+        let error = resolve_statement("{ var value = value; }").unwrap_err();
 
         assert!(matches!(
             error,
@@ -555,16 +597,7 @@ mod tests {
 
     #[test]
     fn local_self_initializer_does_not_fall_through_to_outer_binding() {
-        let mut resolver = Resolver::new();
-        resolver.begin_scope();
-        let mut outer_declaration = parse_statement("var value = 1;");
-        resolver.resolve_statement(&mut outer_declaration).unwrap();
-
-        resolver.begin_scope();
-        let mut inner_declaration = parse_statement("var value = value;");
-        let error = resolver
-            .resolve_statement(&mut inner_declaration)
-            .unwrap_err();
+        let error = resolve_statement("{ var value = 1; { var value = value; } }").unwrap_err();
 
         assert!(matches!(
             error,
@@ -574,7 +607,8 @@ mod tests {
 
     #[test]
     fn unused_identifier_error_does_not_mask_self_initializer_error() {
-        let error = resolve_statement("{ var value = value; }").unwrap_err();
+        let error =
+            resolve_statement_with_config("{ var value = value; }", report_unused()).unwrap_err();
 
         assert!(matches!(
             error,
@@ -603,7 +637,9 @@ mod tests {
 
     #[test]
     fn unused_local_identifiers_are_reported() {
-        let error = resolve_statement("{ var first = 1; var second = 2; }").unwrap_err();
+        let error =
+            resolve_statement_with_config("{ var first = 1; var second = 2; }", report_unused())
+                .unwrap_err();
 
         let RloxError::ResolverUnusedIdentifier(tokens) = error else {
             panic!("expected unused identifier error, got {error:?}");
@@ -615,15 +651,24 @@ mod tests {
     }
 
     #[test]
+    fn unused_local_identifiers_are_ignored_by_default() {
+        let statement = resolve_statement("{ var value = 42; }");
+
+        assert!(statement.is_ok());
+    }
+
+    #[test]
     fn used_local_identifier_is_not_reported() {
-        let statement = resolve_statement("{ var value = 42; print value; }");
+        let statement =
+            resolve_statement_with_config("{ var value = 42; print value; }", report_unused());
 
         assert!(statement.is_ok());
     }
 
     #[test]
     fn unused_named_function_parameter_is_reported() {
-        let error = resolve_statement("fun run(unused) {}").unwrap_err();
+        let error =
+            resolve_statement_with_config("fun run(unused) {}", report_unused()).unwrap_err();
 
         assert!(matches!(
             error,
@@ -634,7 +679,7 @@ mod tests {
 
     #[test]
     fn unused_anonymous_function_parameter_is_reported() {
-        let error = resolve_expression("fun (unused) {}").unwrap_err();
+        let error = resolve_expression_with_config("fun (unused) {}", report_unused()).unwrap_err();
 
         assert!(matches!(
             error,
@@ -713,7 +758,7 @@ mod tests {
     #[test]
     fn named_function_parameters_and_locals_share_function_scope() {
         let statement = resolve_statement(
-            "{ fun calculate(parameter) { var local = 1; return parameter + local; } calculate(2); }",
+            "{ fun calculate(parameter) { var local = 1; return parameter + local; } }",
         )
         .unwrap();
 
@@ -722,7 +767,6 @@ mod tests {
             vec![
                 ("parameter".to_string(), Local(0)),
                 ("local".to_string(), Local(0)),
-                ("calculate".to_string(), Local(0)),
             ]
         );
     }
@@ -730,15 +774,11 @@ mod tests {
     #[test]
     fn named_function_can_capture_enclosing_local() {
         let statement =
-            resolve_statement("{ var captured = 1; fun read() { return captured; } read(); }")
-                .unwrap();
+            resolve_statement("{ var captured = 1; fun read() { return captured; } }").unwrap();
 
         assert_eq!(
             references(&statement),
-            vec![
-                ("captured".to_string(), Local(1)),
-                ("read".to_string(), Local(0)),
-            ]
+            vec![("captured".to_string(), Local(1))]
         );
     }
 
@@ -755,7 +795,7 @@ mod tests {
     #[test]
     fn anonymous_function_resolves_parameters_and_captured_locals() {
         let statement = resolve_statement(
-                "{ var captured = 1; var callable = fun (parameter) { return parameter + captured; }; callable(2); }",
+                "{ var captured = 1; var callable = fun (parameter) { return parameter + captured; }; }",
             )
                 .unwrap();
 
@@ -764,7 +804,6 @@ mod tests {
             vec![
                 ("parameter".to_string(), Local(0)),
                 ("captured".to_string(), Local(1)),
-                ("callable".to_string(), Local(0)),
             ]
         );
     }
@@ -781,8 +820,7 @@ mod tests {
 
     #[test]
     fn duplicate_local_declaration_is_error() {
-        let error =
-            resolve_statement("{ var value = 1; print value; var value = 2; }").unwrap_err();
+        let error = resolve_statement("{ var value = 1; var value = 2; }").unwrap_err();
 
         assert!(matches!(
             error,
