@@ -5,13 +5,14 @@ use crate::rlox::parser::Expr::{
     AssignmentExpression, Binary, Grouping, MissingLeftOperand, Ternary, Unary,
 };
 use crate::rlox::parser::Statement::{
-    BlockStatement, IfStatement, ReturnStatement, VariableDeclaration, WhileStatement,
+    BlockStatement, ClassDeclaration, IfStatement, ReturnStatement, VariableDeclaration,
+    WhileStatement,
 };
 use crate::rlox::scanner::Scanner;
 use crate::rlox::token::TokenType::{
-    And, Bang, BangEqual, Break, Colon, Comma, EOF, Equal, EqualEqual, False, FloatNumber, For,
-    Fun, Greater, GreaterEqual, Identifier, If, LeftBrace, LeftParen, Less, LessEqual, Minus, Nil,
-    Number, Or, Plus, Print, Question, Return, RightBrace, RightParen, Semicolon, Slash, Star,
+    And, Bang, BangEqual, Break, Class, Colon, Comma, EOF, Equal, EqualEqual, False, FloatNumber,
+    For, Fun, Greater, GreaterEqual, Identifier, If, LeftBrace, LeftParen, Less, LessEqual, Minus,
+    Nil, Number, Or, Plus, Print, Question, Return, RightBrace, RightParen, Semicolon, Slash, Star,
     StringToken, True, Var, While,
 };
 use crate::rlox::token::{Token, TokenType};
@@ -153,10 +154,17 @@ impl<'src> Parser<'src> {
         let next_token = self.peek()?;
         {
             match next_token.token_type {
+                Class => {
+                    self.consume(&Class, "Expected class keyword")?;
+                    todo!()
+                }
                 If => self.parse_if(),
                 While => self.parse_while(),
                 For => self.parse_for(),
-                Fun => self.parse_fun_declaration(),
+                Fun => {
+                    self.consume(&Fun, "Expected fun keyword")?;
+                    self.parse_fun_declaration()
+                }
                 LeftBrace => self.parse_block_statement(),
                 Var => self.parse_declarations(),
                 Print => self.print_statement(),
@@ -182,6 +190,32 @@ impl<'src> Parser<'src> {
         })
     }
 
+    fn parse_class_declaration(&mut self) -> Result<Statement, RloxError> {
+        let name = self.consume(&Identifier, "Expected Class name identifier")?;
+        self.consume(&LeftBrace, "Expected { before class body")?;
+        let mut funs: Vec<FunctionDeclaration> = vec![];
+
+        while let Ok(next_token) = self.peek()
+            && next_token.token_type != RightParen && next_token.token_type != EOF
+        {
+            let token_clone = next_token.to_owned();
+            let fun_decl = self.parse_fun_declaration()?;
+            if let Statement::FunctionDeclaration(fun) = fun_decl {
+                funs.push(fun);
+            } else {
+                return Err(ParserError(token_clone, String::from("Unexpected statement")));
+            }
+        }
+        self.consume(&RightParen, "Expected } after class body")?;
+        Ok(ClassDeclaration {
+            name: IdentifierExpr {
+                token: name,
+                hops: Unresolved,
+            },
+            methods: funs,
+        })
+    }
+
     fn return_statement(&mut self) -> Result<Statement, RloxError> {
         let token = self.consume(&Return, "Expect Return keyword for return")?;
         let expr = if !self.check(&Semicolon) {
@@ -201,7 +235,6 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_fun_declaration(&mut self) -> Result<Statement, RloxError> {
-        self.consume(&Fun, "Expected fun keyword")?;
         let name = self.match_and_return(&Identifier);
         if let Ok(name) = name {
             self.fun_nesting += 1;
@@ -854,7 +887,7 @@ pub(crate) mod tests {
         let scanner = Scanner::new(input.lines());
         let mut parser = Parser::new(scanner);
         // let mut resolver = Resolver::new();
-        let mut statements = parser.parse_statements();
+        let statements = parser.parse_statements();
         // if let Ok(stmnts) = &mut statements {
         //     resolver.resolve_statement(stmnts)?
         // };

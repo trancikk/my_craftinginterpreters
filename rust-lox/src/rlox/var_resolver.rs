@@ -112,7 +112,9 @@ impl Resolver {
                     resolver.resolve_block(body)
                 })?
             }
-            Statement::ClassDeclaration { .. } => {}
+            Statement::ClassDeclaration { name, methods } => {
+                self.declare_and_define(&name.token)?;
+            }
         }
         Ok(())
     }
@@ -154,7 +156,7 @@ impl Resolver {
             Expr::IdentifierExpression(ident_expr) => {
                 self.resolve_identifier(ident_expr)?;
             }
-            Expr::Binary { left, op, right } => {
+            Expr::Binary { left, op: _op, right } => {
                 self.resolve_expression(left)?;
                 self.resolve_expression(right)?;
             }

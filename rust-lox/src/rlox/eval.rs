@@ -22,6 +22,17 @@ pub enum Value {
     Nil,
     Undefined,
     CallableValue(Rc<dyn Callable>),
+    ClassInstance(ClassInstance),
+}
+
+#[derive(Clone, Debug)]
+pub struct Class {
+    name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClassInstance {
+    name: String,
 }
 
 impl PartialEq for Value {
@@ -84,6 +95,23 @@ impl Callable for LoxFunction {
         self.params.len() as u8
     }
 }
+
+impl Callable for Class {
+    fn call(&self, args: Vec<Value>) -> Result<Value, RuntimeError> {
+        Ok(Value::ClassInstance(ClassInstance {
+            name: self.name.clone(),
+        }))
+    }
+
+    fn get_name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn get_arity(&self) -> u8 {
+        todo!()
+    }
+}
+
 impl Display for Value {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         let s = match self {
@@ -93,6 +121,9 @@ impl Display for Value {
             Value::Nil => String::from("nil"),
             Undefined => String::from("undefined"),
             CallableValue(fun) => format!("<fn {}>", fun.get_name()),
+            Value::ClassInstance(class_instance) => {
+                format!("<class instance{:?}", class_instance)
+            }
         };
         write!(f, "{s}")
     }
@@ -209,8 +240,15 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
             };
             Ok(ExecFlow::Return(result))
         }
-        Statement::ClassDeclaration { .. } => {
-            todo!()
+        Statement::ClassDeclaration { name, methods } => {
+            Env::define(
+                env,
+                name.token.lexeme.clone(),
+                CallableValue(Rc::new(Class {
+                    name: name.token.lexeme.clone(),
+                })),
+            );
+            Ok(Normal(None))
         }
     }
 }
@@ -427,6 +465,7 @@ mod tests {
             Value::Nil => "nil",
             Undefined => "undefined",
             CallableValue(_) => "callable",
+            Value::ClassInstance(class_instance) => "class_instance",
         }
     }
 
