@@ -5,7 +5,7 @@ use crate::rlox::parser::Expr::{
     AssignmentExpression, Binary, Grouping, MissingLeftOperand, Ternary, Unary,
 };
 use crate::rlox::parser::Statement::{
-    BlockStatement, DeclarationStatement, IfStatement, ReturnStatement, WhileStatement,
+    BlockStatement, VariableDeclaration, IfStatement, ReturnStatement, WhileStatement,
 };
 use crate::rlox::scanner::Scanner;
 use crate::rlox::token::TokenType::{
@@ -48,11 +48,18 @@ pub struct IdentifierExpr {
     pub(crate) hops: Resolution,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct FunctionDeclaration {
+    args: Vec<Token>,
+    name: IdentifierExpr,
+    body: Block,
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub enum Statement {
     Print(Expr),
     ExprStatement(Expr),
-    DeclarationStatement(Token, Option<Expr>),
+    VariableDeclaration(Token, Option<Expr>),
     BlockStatement(Block),
     IfStatement {
         expr: Expr,
@@ -65,11 +72,11 @@ pub enum Statement {
     },
     BreakStatement(Token),
     ReturnStatement(Token, Option<Expr>),
-    FunctionStatement {
-        args: Vec<Token>,
+    FunctionDeclaration(FunctionDeclaration),
+    ClassDeclaration {
         name: IdentifierExpr,
-        body: Block,
-    },
+        methods: Vec<FunctionDeclaration>
+    }
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -202,14 +209,14 @@ impl<'src> Parser<'src> {
             let params = self.parse_fun_args()?;
             let body = self.parse_block()?;
             self.fun_nesting -= 1;
-            Ok(Statement::FunctionStatement {
+            Ok(Statement::FunctionDeclaration(FunctionDeclaration{
                 args: params,
                 name: IdentifierExpr {
                     token: name,
                     hops: Unresolved,
                 },
                 body,
-            })
+            }))
         } else {
             let fun_expr = self.parse_fun_expression()?;
             self.expr_to_statement(fun_expr)
@@ -337,7 +344,7 @@ impl<'src> Parser<'src> {
             None
         };
         self.consume_statement_end()?;
-        Ok(DeclarationStatement(name, initializer))
+        Ok(VariableDeclaration(name, initializer))
     }
 
     fn print_statement(&mut self) -> Result<Statement, RloxError> {
@@ -2387,7 +2394,7 @@ pub(crate) mod tests {
                     let statements = block.statements;
                     assert_eq!(statements.len(), 2);
 
-                    let Statement::DeclarationStatement(name, Some(initializer)) = &statements[0]
+                    let Statement::VariableDeclaration(name, Some(initializer)) = &statements[0]
                     else {
                         panic!("expected variable initializer");
                     };
@@ -2685,28 +2692,28 @@ pub(crate) mod tests {
             #[test]
             fn parses_simple_var_declaration() {
                 parsed_stmt!("var x = 1;", |stmt| {
-                    assert!(matches!(stmt, Statement::DeclarationStatement(_, _)));
+                    assert!(matches!(stmt, Statement::VariableDeclaration(_, _)));
                 });
             }
 
             #[test]
             fn parses_var_declaration_with_expression() {
                 parsed_stmt!("var x = 1 + 2 * 3;", |stmt| {
-                    assert!(matches!(stmt, Statement::DeclarationStatement(_, _)));
+                    assert!(matches!(stmt, Statement::VariableDeclaration(_, _)));
                 });
             }
 
             #[test]
             fn parses_var_declaration_with_string() {
                 parsed_stmt!(r#"var name = "hello";"#, |stmt| {
-                    assert!(matches!(stmt, Statement::DeclarationStatement(_, _)));
+                    assert!(matches!(stmt, Statement::VariableDeclaration(_, _)));
                 });
             }
 
             #[test]
             fn parses_var_declaration_with_ternary() {
                 parsed_stmt!("var x = true ? 1 : 2;", |stmt| {
-                    assert!(matches!(stmt, Statement::DeclarationStatement(_, _)));
+                    assert!(matches!(stmt, Statement::VariableDeclaration(_, _)));
                 });
             }
 
@@ -2720,21 +2727,21 @@ pub(crate) mod tests {
                 assert!(stmt1.is_ok());
                 assert!(matches!(
                     stmt1.unwrap(),
-                    Statement::DeclarationStatement(_, _)
+                    Statement::VariableDeclaration(_, _)
                 ));
 
                 let stmt2 = parser.parse_statements();
                 assert!(stmt2.is_ok());
                 assert!(matches!(
                     stmt2.unwrap(),
-                    Statement::DeclarationStatement(_, _)
+                    Statement::VariableDeclaration(_, _)
                 ));
 
                 let stmt3 = parser.parse_statements();
                 assert!(stmt3.is_ok());
                 assert!(matches!(
                     stmt3.unwrap(),
-                    Statement::DeclarationStatement(_, _)
+                    Statement::VariableDeclaration(_, _)
                 ));
             }
 
@@ -2750,7 +2757,7 @@ pub(crate) mod tests {
                 let mut parser = Parser::new(scanner);
                 let result = parser.parse_statements();
                 assert!(result.is_ok(), "Failed to parse: {:?}", result);
-                if let Ok(DeclarationStatement(name, init)) = result {
+                if let Ok(VariableDeclaration(name, init)) = result {
                     assert_eq!(name.lexeme, "x");
                     assert!(init.is_none());
                 } else {
@@ -2766,21 +2773,21 @@ pub(crate) mod tests {
 
                 let stmt1 = parser.parse_statements();
                 assert!(stmt1.is_ok());
-                if let DeclarationStatement(name, init) = stmt1.unwrap() {
+                if let VariableDeclaration(name, init) = stmt1.unwrap() {
                     assert_eq!(name.lexeme, "a");
                     assert!(init.is_none());
                 }
 
                 let stmt2 = parser.parse_statements();
                 assert!(stmt2.is_ok());
-                if let DeclarationStatement(name, init) = stmt2.unwrap() {
+                if let VariableDeclaration(name, init) = stmt2.unwrap() {
                     assert_eq!(name.lexeme, "b");
                     assert!(init.is_some());
                 }
 
                 let stmt3 = parser.parse_statements();
                 assert!(stmt3.is_ok());
-                if let DeclarationStatement(name, init) = stmt3.unwrap() {
+                if let VariableDeclaration(name, init) = stmt3.unwrap() {
                     assert_eq!(name.lexeme, "c");
                     assert!(init.is_none());
                 }
@@ -2802,7 +2809,7 @@ pub(crate) mod tests {
                 for (name, should_have_init) in expected {
                     let stmt = parser.parse_statements();
                     assert!(stmt.is_ok());
-                    if let DeclarationStatement(n, init) = stmt.unwrap() {
+                    if let VariableDeclaration(n, init) = stmt.unwrap() {
                         assert_eq!(n.lexeme, name);
                         assert_eq!(init.is_some(), should_have_init, "{name} init mismatch");
                     } else {
@@ -2822,7 +2829,7 @@ pub(crate) mod tests {
 
                 let stmt1 = parser.parse_statements();
                 assert!(stmt1.is_ok());
-                if let DeclarationStatement(name, init) = stmt1.unwrap() {
+                if let VariableDeclaration(name, init) = stmt1.unwrap() {
                     assert_eq!(name.lexeme, "x");
                     assert!(init.is_none());
                 }
@@ -2840,7 +2847,7 @@ pub(crate) mod tests {
 
                 let stmt = parser.parse_statements();
                 assert!(stmt.is_ok());
-                if let DeclarationStatement(name, init) = stmt.unwrap() {
+                if let VariableDeclaration(name, init) = stmt.unwrap() {
                     assert_eq!(name.lexeme, "x");
                     assert!(init.is_some());
                 }
@@ -2855,17 +2862,17 @@ pub(crate) mod tests {
 
                 let stmt1 = parser.parse_statements();
                 assert!(
-                    matches!(stmt1.unwrap(), Statement::DeclarationStatement(n, i) if n.lexeme == "a" && i.is_none())
+                    matches!(stmt1.unwrap(), Statement::VariableDeclaration(n, i) if n.lexeme == "a" && i.is_none())
                 );
 
                 let stmt2 = parser.parse_statements();
                 assert!(
-                    matches!(stmt2.unwrap(), Statement::DeclarationStatement(n, i) if n.lexeme == "b" && i.is_none())
+                    matches!(stmt2.unwrap(), Statement::VariableDeclaration(n, i) if n.lexeme == "b" && i.is_none())
                 );
 
                 let stmt3 = parser.parse_statements();
                 assert!(
-                    matches!(stmt3.unwrap(), Statement::DeclarationStatement(n, i) if n.lexeme == "c" && i.is_some())
+                    matches!(stmt3.unwrap(), Statement::VariableDeclaration(n, i) if n.lexeme == "c" && i.is_some())
                 );
             }
 
@@ -2883,12 +2890,12 @@ pub(crate) mod tests {
 
                 let stmt1 = parser.parse_statements();
                 assert!(
-                    matches!(stmt1.unwrap(), Statement::DeclarationStatement(n, i) if n.lexeme == "a" && i.is_none())
+                    matches!(stmt1.unwrap(), Statement::VariableDeclaration(n, i) if n.lexeme == "a" && i.is_none())
                 );
 
                 let stmt2 = parser.parse_statements();
                 assert!(
-                    matches!(stmt2.unwrap(), Statement::DeclarationStatement(n, i) if n.lexeme == "b" && i.is_some())
+                    matches!(stmt2.unwrap(), Statement::VariableDeclaration(n, i) if n.lexeme == "b" && i.is_some())
                 );
             }
 
@@ -2900,7 +2907,7 @@ pub(crate) mod tests {
 
                 let stmt1 = parser.parse_statements();
                 assert!(
-                    matches!(stmt1.unwrap(), Statement::DeclarationStatement(n, i) if n.lexeme == "x" && i.is_none())
+                    matches!(stmt1.unwrap(), Statement::VariableDeclaration(n, i) if n.lexeme == "x" && i.is_none())
                 );
 
                 let stmt2 = parser.parse_statements();
@@ -2915,7 +2922,7 @@ pub(crate) mod tests {
                 let mut parser = Parser::new(scanner);
 
                 let stmt1 = parser.parse_statements();
-                if let Statement::DeclarationStatement(name, init) = stmt1.unwrap() {
+                if let Statement::VariableDeclaration(name, init) = stmt1.unwrap() {
                     assert_eq!(name.lexeme, "x");
                     assert!(
                         init.is_none(),
@@ -2924,7 +2931,7 @@ pub(crate) mod tests {
                 }
 
                 let stmt2 = parser.parse_statements();
-                if let DeclarationStatement(name, init) = stmt2.unwrap() {
+                if let VariableDeclaration(name, init) = stmt2.unwrap() {
                     assert_eq!(name.lexeme, "y");
                     assert!(init.is_some(), "initialized with nil should be Some");
                     // The inner expression should be a nil literal
@@ -3019,7 +3026,7 @@ pub(crate) mod tests {
                 assert!(stmt1.is_ok());
                 assert!(matches!(
                     stmt1.unwrap(),
-                    Statement::DeclarationStatement(_, _)
+                    Statement::VariableDeclaration(_, _)
                 ));
 
                 let stmt2 = parser.parse_statements();
@@ -3041,7 +3048,7 @@ pub(crate) mod tests {
                 assert!(stmt2.is_ok());
                 assert!(matches!(
                     stmt2.unwrap(),
-                    Statement::DeclarationStatement(_, _)
+                    Statement::VariableDeclaration(_, _)
                 ));
             }
 
@@ -3084,7 +3091,7 @@ pub(crate) mod tests {
             assert!(second.is_ok());
             assert!(matches!(
                 second.unwrap(),
-                Statement::DeclarationStatement(_, _)
+                Statement::VariableDeclaration(_, _)
             ));
         }
 
@@ -3101,7 +3108,7 @@ pub(crate) mod tests {
             assert!(second.is_ok());
             assert!(matches!(
                 second.unwrap(),
-                Statement::DeclarationStatement(_, _)
+                Statement::VariableDeclaration(_, _)
             ));
         }
 
@@ -3118,7 +3125,7 @@ pub(crate) mod tests {
             assert!(second.is_ok());
             assert!(matches!(
                 second.unwrap(),
-                Statement::DeclarationStatement(_, _)
+                Statement::VariableDeclaration(_, _)
             ));
         }
 
@@ -3135,7 +3142,7 @@ pub(crate) mod tests {
             assert!(second.is_ok());
             assert!(matches!(
                 second.unwrap(),
-                Statement::DeclarationStatement(_, _)
+                Statement::VariableDeclaration(_, _)
             ));
         }
 
@@ -3183,7 +3190,7 @@ pub(crate) mod tests {
             assert!(second.is_ok());
             assert!(matches!(
                 second.unwrap(),
-                Statement::DeclarationStatement(_, _)
+                Statement::VariableDeclaration(_, _)
             ));
 
             // Third parse hits EOF
@@ -3218,7 +3225,7 @@ pub(crate) mod tests {
             assert!(second.is_ok());
             assert!(matches!(
                 second.unwrap(),
-                Statement::DeclarationStatement(_, _)
+                Statement::VariableDeclaration(_, _)
             ));
 
             let third = parser.parse_statements();
@@ -3229,7 +3236,7 @@ pub(crate) mod tests {
             assert!(fourth.is_ok());
             assert!(matches!(
                 fourth.unwrap(),
-                Statement::DeclarationStatement(_, _)
+                Statement::VariableDeclaration(_, _)
             ));
         }
 
@@ -3250,7 +3257,7 @@ pub(crate) mod tests {
             assert!(second.is_ok());
             assert!(matches!(
                 second.unwrap(),
-                Statement::DeclarationStatement(_, _)
+                Statement::VariableDeclaration(_, _)
             ));
         }
     }
@@ -3332,7 +3339,7 @@ pub(crate) mod tests {
         #[test]
         fn parses_var_declaration_with_complex_initializer() {
             parsed_stmt!("var x = (1 + 2) * (3 - 4) / 5;", |stmt| {
-                assert!(matches!(stmt, Statement::DeclarationStatement(_, _)));
+                assert!(matches!(stmt, Statement::VariableDeclaration(_, _)));
             });
         }
 
@@ -3346,7 +3353,7 @@ pub(crate) mod tests {
         #[test]
         fn parses_empty_string_in_declaration() {
             parsed_stmt!("var x = \"\";", |stmt| {
-                assert!(matches!(stmt, Statement::DeclarationStatement(_, _)));
+                assert!(matches!(stmt, Statement::VariableDeclaration(_, _)));
             });
         }
 
@@ -3875,7 +3882,7 @@ pub(crate) mod tests {
 
             assert!(matches!(
                 result,
-                Ok(Statement::DeclarationStatement(name, Some(_))) if name.lexeme == "x"
+                Ok(Statement::VariableDeclaration(name, Some(_))) if name.lexeme == "x"
             ));
         }
 
@@ -3933,7 +3940,7 @@ pub(crate) mod tests {
             #[test]
             fn parses_name_parameters_and_body() {
                 let statement = parse_statement_ok("fun add(left, right) { return left + right; }");
-                let Statement::FunctionStatement { name, args, body } = statement else {
+                let Statement::FunctionDeclaration { name, args, body } = statement else {
                     panic!("expected function declaration");
                 };
 
@@ -3953,7 +3960,7 @@ pub(crate) mod tests {
             #[test]
             fn parses_empty_body() {
                 let statement = parse_statement_ok("fun noop(unused) {}");
-                let Statement::FunctionStatement { body, .. } = statement else {
+                let Statement::FunctionDeclaration { body, .. } = statement else {
                     panic!("expected function declaration");
                 };
 
@@ -3972,7 +3979,7 @@ pub(crate) mod tests {
                     .collect::<Vec<_>>()
                     .join(",");
                 let statement = parse_statement_ok(&format!("fun many({params}) {{}}"));
-                let Statement::FunctionStatement { args, .. } = statement else {
+                let Statement::FunctionDeclaration { args, .. } = statement else {
                     panic!("expected function declaration");
                 };
 
@@ -3992,7 +3999,7 @@ pub(crate) mod tests {
             #[test]
             fn accepts_zero_parameter_declaration() {
                 let statement = parse_statement_ok("fun clockwork() {}");
-                let Statement::FunctionStatement { args, .. } = statement else {
+                let Statement::FunctionDeclaration { args, .. } = statement else {
                     panic!("expected function declaration");
                 };
 
@@ -4100,7 +4107,7 @@ pub(crate) mod tests {
             fn named_function_is_still_a_declaration() {
                 let statement = parse_statement_ok("fun named() {}");
 
-                assert!(matches!(statement, Statement::FunctionStatement { .. }));
+                assert!(matches!(statement, Statement::FunctionDeclaration { .. }));
             }
 
             #[test]
@@ -4111,7 +4118,7 @@ pub(crate) mod tests {
             #[test]
             fn parses_function_expression_in_variable_initializer() {
                 let statement = parse_statement_ok("var f = fun (n) { return n; };");
-                let Statement::DeclarationStatement(name, Some(expr)) = statement else {
+                let Statement::VariableDeclaration(name, Some(expr)) = statement else {
                     panic!("expected declaration with initializer, got {statement:?}");
                 };
 
@@ -4373,7 +4380,7 @@ pub(crate) mod tests {
             #[test]
             fn parses_return_value_and_keyword_token() {
                 let statement = parse_statement_ok("fun sum(unused) { return 1 + 2; }");
-                let Statement::FunctionStatement { body, .. } = statement else {
+                let Statement::FunctionDeclaration { body, .. } = statement else {
                     panic!("expected function declaration");
                 };
                 let [ReturnStatement(token, Some(expr))] = body.statements.as_slice() else {
@@ -4389,7 +4396,7 @@ pub(crate) mod tests {
             fn parses_return_nested_in_function_control_flow() {
                 let statement =
                     parse_statement_ok("fun choose(value) { if (value) return 1; else return 2; }");
-                let Statement::FunctionStatement { body, .. } = statement else {
+                let Statement::FunctionDeclaration { body, .. } = statement else {
                     panic!("expected function declaration");
                 };
 
@@ -4411,7 +4418,7 @@ pub(crate) mod tests {
             #[test]
             fn parses_bare_return_inside_function() {
                 let statement = parse_statement_ok("fun noop(unused) { return; }");
-                let Statement::FunctionStatement { body, .. } = statement else {
+                let Statement::FunctionDeclaration { body, .. } = statement else {
                     panic!("expected function declaration");
                 };
 

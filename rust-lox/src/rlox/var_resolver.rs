@@ -1,5 +1,5 @@
 use crate::rlox::interpreter::RloxError;
-use crate::rlox::parser::{Block, Expr, IdentifierExpr, Statement};
+use crate::rlox::parser::{Block, Expr, FunctionDeclaration, IdentifierExpr, Statement};
 use crate::rlox::token::Token;
 use crate::rlox::var_resolver::Resolution::{Global, Local};
 use std::collections::HashMap;
@@ -70,7 +70,7 @@ impl Resolver {
             Statement::ExprStatement(expr) => {
                 self.resolve_expression(expr)?;
             }
-            Statement::DeclarationStatement(name, init) => {
+            Statement::VariableDeclaration(name, init) => {
                 self.declare(name)?;
                 if let Some(expr) = init {
                     self.resolve_expression(expr)?
@@ -90,7 +90,6 @@ impl Resolver {
                 if let Some(else_st) = else_stmnt {
                     self.resolve_statement(else_st)?
                 }
-
             }
             Statement::WhileStatement { expr, body } => {
                 self.resolve_expression(expr)?;
@@ -102,7 +101,8 @@ impl Resolver {
                     self.resolve_expression(expr)?;
                 }
             }
-            Statement::FunctionStatement { name, args, body } => {
+            Statement::FunctionDeclaration(function_declaration) => {
+                let FunctionDeclaration { name, args, body } = function_declaration;
                 self.declare_and_define(&name.token)?;
 
                 self.in_scope(|resolver| {
@@ -112,6 +112,7 @@ impl Resolver {
                     resolver.resolve_block(body)
                 })?
             }
+            Statement::ClassDeclaration { .. } => {}
         }
         Ok(())
     }
@@ -361,7 +362,7 @@ mod tests {
             Statement::Print(expression) | Statement::ExprStatement(expression) => {
                 expression_references(expression, references);
             }
-            Statement::DeclarationStatement(_, initializer) => {
+            Statement::VariableDeclaration(_, initializer) => {
                 if let Some(initializer) = initializer {
                     expression_references(initializer, references);
                 }
@@ -388,7 +389,7 @@ mod tests {
                     expression_references(expression, references);
                 }
             }
-            Statement::FunctionStatement { body, .. } => block_references(body, references),
+            Statement::FunctionDeclaration { body, .. } => block_references(body, references),
         }
     }
 

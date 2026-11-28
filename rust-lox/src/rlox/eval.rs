@@ -3,7 +3,7 @@ use crate::rlox::eval::RuntimeError::{IdentifierNotInitialized, IncorrectOperato
 use crate::rlox::eval::Value::{Boolean, CallableValue, Str, Undefined};
 use crate::rlox::parser::ExecFlow::{Break, Normal};
 use crate::rlox::parser::{
-    Block, ExecFlow, Expr,
+    Block, ExecFlow, Expr, FunctionDeclaration,
     Literal::{False, FloatNumber, Nil, Number, StringL, True},
     Statement,
 };
@@ -169,7 +169,7 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
             let nested_env = Env::from_env(env);
             eval_block_ref(&nested_env, block)
         }
-        Statement::DeclarationStatement(name, expr) => {
+        Statement::VariableDeclaration(name, expr) => {
             let initial_value = match expr {
                 Some(expr) => eval_expr_ref(env, expr)?,
                 None => Undefined,
@@ -187,7 +187,8 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
             Ok(Normal(None))
         }
         Statement::BreakStatement(token) => Ok(Break(token.to_owned())),
-        Statement::FunctionStatement { name, args, body } => {
+        Statement::FunctionDeclaration(function_declaration) => {
+            let FunctionDeclaration { args, name, body } = function_declaration;
             Env::define(
                 env,
                 name.token.lexeme.clone(),
@@ -207,6 +208,9 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
                 None
             };
             Ok(ExecFlow::Return(result))
+        }
+        Statement::ClassDeclaration { .. } => {
+            todo!()
         }
     }
 }
