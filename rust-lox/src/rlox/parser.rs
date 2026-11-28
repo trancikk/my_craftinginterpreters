@@ -5,7 +5,7 @@ use crate::rlox::parser::Expr::{
     AssignmentExpression, Binary, Grouping, MissingLeftOperand, Ternary, Unary,
 };
 use crate::rlox::parser::Statement::{
-    BlockStatement, VariableDeclaration, IfStatement, ReturnStatement, WhileStatement,
+    BlockStatement, IfStatement, ReturnStatement, VariableDeclaration, WhileStatement,
 };
 use crate::rlox::scanner::Scanner;
 use crate::rlox::token::TokenType::{
@@ -50,9 +50,9 @@ pub struct IdentifierExpr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FunctionDeclaration {
-    args: Vec<Token>,
-    name: IdentifierExpr,
-    body: Block,
+    pub(crate) args: Vec<Token>,
+    pub(crate) name: IdentifierExpr,
+    pub(crate) body: Block,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -75,8 +75,8 @@ pub enum Statement {
     FunctionDeclaration(FunctionDeclaration),
     ClassDeclaration {
         name: IdentifierExpr,
-        methods: Vec<FunctionDeclaration>
-    }
+        methods: Vec<FunctionDeclaration>,
+    },
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -209,7 +209,7 @@ impl<'src> Parser<'src> {
             let params = self.parse_fun_args()?;
             let body = self.parse_block()?;
             self.fun_nesting -= 1;
-            Ok(Statement::FunctionDeclaration(FunctionDeclaration{
+            Ok(Statement::FunctionDeclaration(FunctionDeclaration {
                 args: params,
                 name: IdentifierExpr {
                     token: name,
@@ -3940,7 +3940,9 @@ pub(crate) mod tests {
             #[test]
             fn parses_name_parameters_and_body() {
                 let statement = parse_statement_ok("fun add(left, right) { return left + right; }");
-                let Statement::FunctionDeclaration { name, args, body } = statement else {
+                let Statement::FunctionDeclaration(FunctionDeclaration { name, args, body }) =
+                    statement
+                else {
                     panic!("expected function declaration");
                 };
 
@@ -3960,7 +3962,8 @@ pub(crate) mod tests {
             #[test]
             fn parses_empty_body() {
                 let statement = parse_statement_ok("fun noop(unused) {}");
-                let Statement::FunctionDeclaration { body, .. } = statement else {
+                let Statement::FunctionDeclaration(FunctionDeclaration { body, .. }) = statement
+                else {
                     panic!("expected function declaration");
                 };
 
@@ -3979,7 +3982,8 @@ pub(crate) mod tests {
                     .collect::<Vec<_>>()
                     .join(",");
                 let statement = parse_statement_ok(&format!("fun many({params}) {{}}"));
-                let Statement::FunctionDeclaration { args, .. } = statement else {
+                let Statement::FunctionDeclaration(FunctionDeclaration { args, .. }) = statement
+                else {
                     panic!("expected function declaration");
                 };
 
@@ -3999,7 +4003,8 @@ pub(crate) mod tests {
             #[test]
             fn accepts_zero_parameter_declaration() {
                 let statement = parse_statement_ok("fun clockwork() {}");
-                let Statement::FunctionDeclaration { args, .. } = statement else {
+                let Statement::FunctionDeclaration(FunctionDeclaration { args, .. }) = statement
+                else {
                     panic!("expected function declaration");
                 };
 
@@ -4107,7 +4112,10 @@ pub(crate) mod tests {
             fn named_function_is_still_a_declaration() {
                 let statement = parse_statement_ok("fun named() {}");
 
-                assert!(matches!(statement, Statement::FunctionDeclaration { .. }));
+                assert!(matches!(
+                    statement,
+                    Statement::FunctionDeclaration(FunctionDeclaration { .. })
+                ));
             }
 
             #[test]
@@ -4380,7 +4388,8 @@ pub(crate) mod tests {
             #[test]
             fn parses_return_value_and_keyword_token() {
                 let statement = parse_statement_ok("fun sum(unused) { return 1 + 2; }");
-                let Statement::FunctionDeclaration { body, .. } = statement else {
+                let Statement::FunctionDeclaration(FunctionDeclaration { body, .. }) = statement
+                else {
                     panic!("expected function declaration");
                 };
                 let [ReturnStatement(token, Some(expr))] = body.statements.as_slice() else {
@@ -4396,7 +4405,8 @@ pub(crate) mod tests {
             fn parses_return_nested_in_function_control_flow() {
                 let statement =
                     parse_statement_ok("fun choose(value) { if (value) return 1; else return 2; }");
-                let Statement::FunctionDeclaration { body, .. } = statement else {
+                let Statement::FunctionDeclaration(FunctionDeclaration { body, .. }) = statement
+                else {
                     panic!("expected function declaration");
                 };
 
@@ -4418,7 +4428,8 @@ pub(crate) mod tests {
             #[test]
             fn parses_bare_return_inside_function() {
                 let statement = parse_statement_ok("fun noop(unused) { return; }");
-                let Statement::FunctionDeclaration { body, .. } = statement else {
+                let Statement::FunctionDeclaration(FunctionDeclaration { body, .. }) = statement
+                else {
                     panic!("expected function declaration");
                 };
 

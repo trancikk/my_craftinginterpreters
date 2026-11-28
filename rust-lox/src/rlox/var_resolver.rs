@@ -389,7 +389,14 @@ mod tests {
                     expression_references(expression, references);
                 }
             }
-            Statement::FunctionDeclaration { body, .. } => block_references(body, references),
+            Statement::FunctionDeclaration(FunctionDeclaration { body, .. }) => {
+                block_references(body, references)
+            }
+            Statement::ClassDeclaration { methods, .. } => {
+                for FunctionDeclaration { body, .. } in methods {
+                    block_references(body, references);
+                }
+            }
         }
     }
 
