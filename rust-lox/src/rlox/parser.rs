@@ -10,10 +10,10 @@ use crate::rlox::parser::Statement::{
 };
 use crate::rlox::scanner::Scanner;
 use crate::rlox::token::TokenType::{
-    And, Bang, BangEqual, Break, Class, Colon, Comma, EOF, Equal, EqualEqual, False, FloatNumber,
-    For, Fun, Greater, GreaterEqual, Identifier, If, LeftBrace, LeftParen, Less, LessEqual, Minus,
-    Nil, Number, Or, Plus, Print, Question, Return, RightBrace, RightParen, Semicolon, Slash, Star,
-    StringToken, True, Var, While,
+    And, Bang, BangEqual, Break, Class, Colon, Comma, Dot, EOF, Equal, EqualEqual, False,
+    FloatNumber, For, Fun, Greater, GreaterEqual, Identifier, If, LeftBrace, LeftParen, Less,
+    LessEqual, Minus, Nil, Number, Or, Plus, Print, Question, Return, RightBrace, RightParen,
+    Semicolon, Slash, Star, StringToken, True, Var, While,
 };
 use crate::rlox::token::{Token, TokenType};
 use crate::rlox::var_resolver::Resolution;
@@ -117,6 +117,10 @@ pub enum Expr {
         args: Vec<Token>,
         body: Block,
     },
+    GetProperty {
+        object: Box<Expr>,
+        name: Token,
+    },
 }
 
 #[derive(PartialEq, Copy, Clone)]
@@ -156,7 +160,7 @@ impl<'src> Parser<'src> {
             match next_token.token_type {
                 Class => {
                     self.consume(&Class, "Expected class keyword")?;
-                    todo!()
+                    self.parse_class_declaration()
                 }
                 If => self.parse_if(),
                 While => self.parse_while(),
@@ -196,17 +200,21 @@ impl<'src> Parser<'src> {
         let mut funs: Vec<FunctionDeclaration> = vec![];
 
         while let Ok(next_token) = self.peek()
-            && next_token.token_type != RightParen && next_token.token_type != EOF
+            && next_token.token_type != RightBrace
+            && next_token.token_type != EOF
         {
             let token_clone = next_token.to_owned();
             let fun_decl = self.parse_fun_declaration()?;
             if let Statement::FunctionDeclaration(fun) = fun_decl {
                 funs.push(fun);
             } else {
-                return Err(ParserError(token_clone, String::from("Unexpected statement")));
+                return Err(ParserError(
+                    token_clone,
+                    String::from("Unexpected statement"),
+                ));
             }
         }
-        self.consume(&RightParen, "Expected } after class body")?;
+        self.consume(&RightBrace, "Expected } after class body")?;
         Ok(ClassDeclaration {
             name: IdentifierExpr {
                 token: name,
@@ -570,8 +578,25 @@ impl<'src> Parser<'src> {
 
     fn callable(&mut self) -> Result<Expr, RloxError> {
         let mut expr = self.primary()?;
-        while self.check_and_advance(&LeftParen) {
-            expr = self.parse_callable(expr)?;
+        // let next_token = self.peek()?.clone();
+
+        loop {
+            match self.peek()?.token_type {
+                LeftParen => {
+                    self.consume(&LeftParen, "Expect ( before function arguments")?;
+                    expr = self.parse_callable(expr)?
+                }
+                Dot => {
+                    let name = self.consume(&Identifier, "Expect identifier as object accessor")?;
+                    expr = Expr::GetProperty {
+                        name,
+                        object: Box::new(expr),
+                    }
+                }
+                _ => {
+                    break;
+                }
+            }
         }
 
         Ok(expr)

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use crate::rlox::environment::{Env, EnvRef};
 use crate::rlox::eval::RuntimeError::{IdentifierNotInitialized, IncorrectOperator, IncorrectType};
 use crate::rlox::eval::Value::{Boolean, CallableValue, Str, Undefined};
@@ -9,6 +10,7 @@ use crate::rlox::parser::{
 };
 use crate::rlox::token::TokenType::{And, Or, Plus};
 use crate::rlox::token::{Token, TokenType};
+use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 use std::ops::Neg;
 use std::rc::Rc;
@@ -22,7 +24,7 @@ pub enum Value {
     Nil,
     Undefined,
     CallableValue(Rc<dyn Callable>),
-    ClassInstance(ClassInstance),
+    ClassInstance(Rc<RefCell<ClassInstance>>),
 }
 
 #[derive(Clone, Debug)]
@@ -33,8 +35,26 @@ pub struct Class {
 #[derive(Clone, Debug)]
 pub struct ClassInstance {
     name: String,
+    properties: HashMap<String, Value>,
 }
 
+impl ClassInstance {
+    pub fn get(&self, token: &Token) -> Result<Value, RuntimeError> {
+        self.properties
+            .get(&token.lexeme).cloned()
+            .ok_or(RuntimeError::EvaluationError(
+                format!(
+                    "Property not found on the instance of class {:?}",
+                    self.name
+                ),
+                token.to_owned(),
+            ))
+    }
+
+    pub fn set(&mut self, token: &Token, value: Value) {
+        self.properties.insert(token.lexeme.clone(), value);
+    }
+}
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -98,9 +118,10 @@ impl Callable for LoxFunction {
 
 impl Callable for Class {
     fn call(&self, args: Vec<Value>) -> Result<Value, RuntimeError> {
-        Ok(Value::ClassInstance(ClassInstance {
+        Ok(Value::ClassInstance(Rc::new(RefCell::new(ClassInstance {
             name: self.name.clone(),
-        }))
+            properties: Default::default(),
+        }))))
     }
 
     fn get_name(&self) -> String {
@@ -108,7 +129,7 @@ impl Callable for Class {
     }
 
     fn get_arity(&self) -> u8 {
-        todo!()
+        0
     }
 }
 
@@ -423,6 +444,17 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
             params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
             env: Env::from_env(env),
         }))),
+        Expr::GetProperty { name, object } => {
+            let expr_value = eval_expr_ref(env, object)?;
+            if let Value::ClassInstance(class_instance) = expr_value {
+                class_instance.borrow().get(name)
+            } else {
+                Err(RuntimeError::EvaluationError(
+                    format!("Cannot get property from {:?}", expr_value),
+                    name.to_owned(),
+                ))
+            }
+        }
     }
 }
 

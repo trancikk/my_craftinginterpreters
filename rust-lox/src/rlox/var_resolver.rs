@@ -156,7 +156,11 @@ impl Resolver {
             Expr::IdentifierExpression(ident_expr) => {
                 self.resolve_identifier(ident_expr)?;
             }
-            Expr::Binary { left, op: _op, right } => {
+            Expr::Binary {
+                left,
+                op: _op,
+                right,
+            } => {
                 self.resolve_expression(left)?;
                 self.resolve_expression(right)?;
             }
@@ -198,6 +202,7 @@ impl Resolver {
                 self.resolve_block(body)?;
                 self.end_scope()?;
             }
+            Expr::GetProperty { .. } => {}
         }
         Ok(())
     }
@@ -356,6 +361,7 @@ mod tests {
                 }
             }
             Expr::FunctionExpression { body, .. } => block_references(body, references),
+            Expr::GetProperty { .. } => {}
         }
     }
 
