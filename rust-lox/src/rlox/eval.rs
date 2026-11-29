@@ -1,5 +1,4 @@
-use std::cell::RefCell;
-use crate::rlox::environment::{Env, EnvRef};
+use crate::rlox::environment::{Env, EnvRef, WeakEnvRef};
 use crate::rlox::eval::RuntimeError::{IdentifierNotInitialized, IncorrectOperator, IncorrectType};
 use crate::rlox::eval::Value::{Boolean, CallableValue, Str, Undefined};
 use crate::rlox::parser::ExecFlow::{Break, Normal};
@@ -10,10 +9,11 @@ use crate::rlox::parser::{
 };
 use crate::rlox::token::TokenType::{And, Or, Plus};
 use crate::rlox::token::{Token, TokenType};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 use std::ops::Neg;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -30,25 +30,32 @@ pub enum Value {
 #[derive(Clone, Debug)]
 pub struct Class {
     name: String,
+    methods: HashMap<String, LoxFunction>,
+    self_ref: RefCell<Weak<Class>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ClassInstance {
     name: String,
     properties: HashMap<String, Value>,
+    class: Rc<Class>,
 }
 
 impl ClassInstance {
     pub fn get(&self, token: &Token) -> Result<Value, RuntimeError> {
-        self.properties
-            .get(&token.lexeme).cloned()
-            .ok_or(RuntimeError::EvaluationError(
+        if let Some(field) = self.properties.get(&token.lexeme).cloned() {
+            Ok(field)
+        } else if let Some(method) = self.class.methods.get(&token.lexeme) {
+            Ok(CallableValue(Rc::new(method.to_owned())))
+        } else {
+            Err(RuntimeError::EvaluationError(
                 format!(
                     "Property not found on the instance of class {:?}",
                     self.name
                 ),
                 token.to_owned(),
             ))
+        }
     }
 
     pub fn set(&mut self, token: &Token, value: Value) {
@@ -71,7 +78,7 @@ impl PartialEq for Value {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LoxFunction {
     pub name: String,
     pub params: Vec<String>,
@@ -122,6 +129,11 @@ impl Callable for Class {
         Ok(Value::ClassInstance(Rc::new(RefCell::new(ClassInstance {
             name: self.name.clone(),
             properties: Default::default(),
+            class: self
+                .self_ref
+                .borrow()
+                .upgrade()
+                .expect("Class should be still alive"),
         }))))
     }
 
@@ -188,6 +200,21 @@ fn eval_block_ref(env: &EnvRef, block: &Block) -> Result<ExecFlow, RuntimeError>
     Ok(Normal(None))
 }
 
+fn function_declaration_to_lox_function(
+    function_declaration: &FunctionDeclaration,
+    env: &EnvRef,
+) -> LoxFunction {
+    let FunctionDeclaration {
+        args, name, body, ..
+    } = function_declaration;
+    LoxFunction {
+        name: name.token.lexeme.clone(),
+        block: body.clone(),
+        params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
+        env: env.clone(),
+    }
+}
+
 fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, RuntimeError> {
     match statement {
         Statement::IfStatement {
@@ -241,16 +268,16 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
         }
         Statement::BreakStatement(token) => Ok(Break(token.to_owned())),
         Statement::FunctionDeclaration(function_declaration) => {
-            let FunctionDeclaration { args, name, body, .. } = function_declaration;
+            let FunctionDeclaration {
+                args, name, body, ..
+            } = function_declaration;
             Env::define(
                 env,
                 name.token.lexeme.clone(),
-                CallableValue(Rc::new(LoxFunction {
-                    name: name.token.lexeme.clone(),
-                    block: body.clone(),
-                    params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
-                    env: env.clone(),
-                })),
+                CallableValue(Rc::new(function_declaration_to_lox_function(
+                    function_declaration,
+                    env,
+                ))),
             );
             Ok(Normal(None))
         }
@@ -263,13 +290,21 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
             Ok(ExecFlow::Return(result))
         }
         Statement::ClassDeclaration { name, methods } => {
-            Env::define(
-                env,
-                name.token.lexeme.clone(),
-                CallableValue(Rc::new(Class {
-                    name: name.token.lexeme.clone(),
-                })),
-            );
+            let class = Rc::new(Class {
+                name: name.token.lexeme.clone(),
+                methods: methods
+                    .iter()
+                    .map(|method| {
+                        (
+                            method.name.token.lexeme.clone(),
+                            function_declaration_to_lox_function(method, env),
+                        )
+                    })
+                    .collect(),
+                self_ref: Default::default(),
+            });
+            *class.self_ref.borrow_mut() = Rc::downgrade(&class);
+            Env::define(env, name.token.lexeme.clone(), CallableValue(class));
             Ok(Normal(None))
         }
     }
@@ -456,7 +491,11 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
                 ))
             }
         }
-        Expr::SetProperty { name, object, value } => {
+        Expr::SetProperty {
+            name,
+            object,
+            value,
+        } => {
             let target_object = eval_expr_ref(env, object)?;
             if let Value::ClassInstance(class_instance) = target_object {
                 let value = eval_expr_ref(env, value)?;
