@@ -601,6 +601,7 @@ impl<'src> Parser<'src> {
                     expr = self.parse_callable(expr)?
                 }
                 Dot => {
+                    self.consume(&Dot, "Expected . for property access")?;
                     let name = self.consume(&Identifier, "Expect identifier as object accessor")?;
                     expr = Expr::GetProperty {
                         name,
@@ -3970,6 +3971,89 @@ pub(crate) mod tests {
             let result = parse_statement_with_mode("1 +", ParserMode::Repl);
 
             assert!(result.is_err());
+        }
+    }
+
+    mod class_properties {
+        use super::*;
+
+        fn identifier(expr: &Expr) -> &str {
+            let Expr::IdentifierExpression(identifier) = expr else {
+                panic!("expected identifier expression, got {expr:?}");
+            };
+            &identifier.token.lexeme
+        }
+
+        #[test]
+        fn parses_empty_class_declaration() {
+            let statement = parse_statement_ok("class Box {}");
+            let Statement::ClassDeclaration { name, methods } = statement else {
+                panic!("expected class declaration");
+            };
+
+            assert_eq!(name.token.lexeme, "Box");
+            assert!(methods.is_empty());
+        }
+
+        #[test]
+        fn parses_property_access() {
+            let expression = parse_ok("box.value");
+            let Expr::GetProperty { object, name } = expression else {
+                panic!("expected property access");
+            };
+
+            assert_eq!(identifier(&object), "box");
+            assert_eq!(name.lexeme, "value");
+        }
+
+        #[test]
+        fn parses_property_assignment() {
+            let expression = parse_ok("box.value = 42");
+            let Expr::SetProperty {
+                object,
+                name,
+                value,
+            } = expression
+            else {
+                panic!("expected property assignment");
+            };
+
+            assert_eq!(identifier(&object), "box");
+            assert_eq!(name.lexeme, "value");
+            assert_eq!(as_number(&value), 42);
+        }
+
+        #[test]
+        fn parses_chained_property_access() {
+            let expression = parse_ok("outer.inner.value");
+            let Expr::GetProperty {
+                object: inner_access,
+                name,
+            } = expression
+            else {
+                panic!("expected outer property access");
+            };
+            let Expr::GetProperty {
+                object: outer,
+                name: inner_name,
+            } = inner_access.as_ref()
+            else {
+                panic!("expected inner property access");
+            };
+
+            assert_eq!(identifier(outer), "outer");
+            assert_eq!(inner_name.lexeme, "inner");
+            assert_eq!(name.lexeme, "value");
+        }
+
+        #[test]
+        fn rejects_property_access_without_a_name() {
+            parse_expression_fails("box.");
+        }
+
+        #[test]
+        fn rejects_property_assignment_without_a_value() {
+            parse_expression_fails("box.value =");
         }
     }
 

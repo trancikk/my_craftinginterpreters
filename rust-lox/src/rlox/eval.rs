@@ -65,6 +65,7 @@ impl PartialEq for Value {
             (Undefined, Undefined) => true,
             // Compare pointer addresses in memory
             (CallableValue(a), CallableValue(b)) => Rc::ptr_eq(a, b),
+            (Value::ClassInstance(a), Value::ClassInstance(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -2774,6 +2775,216 @@ mod tests {
                 assert_eq!(Env::get(&env, "x"), Some(Value::Number(1.0)));
                 assert_eq!(Env::get(&env, "observed"), Some(Value::Number(3.0)));
             }
+        }
+    }
+
+    mod class_properties {
+        use super::*;
+        use crate::rlox::parser::tests::parse_statement_ok;
+
+        fn property_name(name: &str) -> Token {
+            Token::new(TokenType::Identifier, name.to_string(), 1)
+        }
+
+        fn declare_class(env: &EnvRef) {
+            eval_statement(env, parse_statement_ok("class Box {}"))
+                .unwrap_or_else(|error| panic!("class declaration failed: {error}"));
+        }
+
+        fn instantiate(env: &EnvRef, variable: &str) {
+            eval_statement(env, parse_statement_ok(&format!("var {variable} = Box();")))
+                .unwrap_or_else(|error| panic!("instance creation failed: {error}"));
+        }
+
+        fn get_property(env: &EnvRef, object: &str, name: &str) -> Result<Value, RuntimeError> {
+            eval_expr(
+                env,
+                Expr::GetProperty {
+                    object: Box::new(parse_ok(object)),
+                    name: property_name(name),
+                },
+            )
+        }
+
+        fn set_property(
+            env: &EnvRef,
+            object: &str,
+            name: &str,
+            value: &str,
+        ) -> Result<Value, RuntimeError> {
+            eval_expr(
+                env,
+                Expr::SetProperty {
+                    object: Box::new(parse_ok(object)),
+                    name: property_name(name),
+                    value: Box::new(parse_ok(value)),
+                },
+            )
+        }
+
+        #[test]
+        fn class_declaration_binds_a_zero_arity_constructor() {
+            let env = Env::new_global();
+            declare_class(&env);
+
+            let Some(CallableValue(class)) = Env::get(&env, "Box") else {
+                panic!("expected Box to be callable");
+            };
+            assert_eq!(class.get_name(), "Box");
+            assert_eq!(class.get_arity(), 0);
+        }
+
+        #[test]
+        fn constructing_a_class_produces_an_instance() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "box");
+
+            assert!(matches!(
+                Env::get(&env, "box"),
+                Some(Value::ClassInstance(_))
+            ));
+        }
+
+        #[test]
+        fn assignment_returns_and_stores_the_assigned_value() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "box");
+
+            assert_number(set_property(&env, "box", "value", "40 + 2").unwrap(), 42.0);
+            assert_number(get_property(&env, "box", "value").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn assigning_an_existing_property_overwrites_it() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "box");
+
+            set_property(&env, "box", "value", "1").unwrap();
+            set_property(&env, "box", "value", "2").unwrap();
+
+            assert_number(get_property(&env, "box", "value").unwrap(), 2.0);
+        }
+
+        #[test]
+        fn properties_accept_each_lox_value_kind() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "box");
+
+            set_property(&env, "box", "text", r#""lox""#).unwrap();
+            set_property(&env, "box", "flag", "true").unwrap();
+            set_property(&env, "box", "nothing", "nil").unwrap();
+
+            assert_str(get_property(&env, "box", "text").unwrap(), "lox");
+            assert_bool(get_property(&env, "box", "flag").unwrap(), true);
+            assert_nil(get_property(&env, "box", "nothing").unwrap());
+        }
+
+        #[test]
+        fn aliases_mutate_the_same_instance() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "original");
+            eval_statement(&env, parse_statement_ok("var alias = original;")).unwrap();
+
+            set_property(&env, "alias", "value", "42").unwrap();
+
+            assert_number(get_property(&env, "original", "value").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn separate_instances_own_separate_property_maps() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "first");
+            instantiate(&env, "second");
+
+            set_property(&env, "first", "value", "1").unwrap();
+            assert!(matches!(
+                get_property(&env, "second", "value"),
+                Err(RuntimeError::EvaluationError(_, _))
+            ));
+
+            set_property(&env, "second", "value", "2").unwrap();
+            assert_number(get_property(&env, "first", "value").unwrap(), 1.0);
+            assert_number(get_property(&env, "second", "value").unwrap(), 2.0);
+        }
+
+        #[test]
+        fn reading_an_unknown_property_is_a_runtime_error() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "box");
+
+            let Err(RuntimeError::EvaluationError(message, token)) =
+                get_property(&env, "box", "missing")
+            else {
+                panic!("expected missing property error");
+            };
+            assert!(message.contains("Property not found"));
+            assert!(message.contains("Box"));
+            assert_eq!(token.lexeme, "missing");
+        }
+
+        #[test]
+        fn reading_a_property_from_a_non_instance_is_a_runtime_error() {
+            let error = get_property(&Env::new_global(), "42", "value").unwrap_err();
+
+            assert!(matches!(
+                error,
+                RuntimeError::EvaluationError(message, token)
+                    if message.contains("Cannot get property") && token.lexeme == "value"
+            ));
+        }
+
+        #[test]
+        fn assigning_a_property_on_a_non_instance_does_not_evaluate_the_value() {
+            let error = set_property(&Env::new_global(), "42", "value", "missing").unwrap_err();
+
+            assert!(matches!(
+                error,
+                RuntimeError::EvaluationError(message, _)
+                    if message.contains("Cannot get property")
+            ));
+        }
+
+        #[test]
+        fn constructor_arguments_are_rejected() {
+            let env = Env::new_global();
+            declare_class(&env);
+
+            let Err(RuntimeError::EvaluationError(message, _)) =
+                eval_expr(&env, parse_ok("Box(1)"))
+            else {
+                panic!("expected constructor arity error");
+            };
+            assert!(message.contains("Expected 0 arguments but got 1"));
+        }
+
+        #[test]
+        fn an_instance_compares_equal_to_its_alias() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "original");
+            eval_statement(&env, parse_statement_ok("var alias = original;")).unwrap();
+
+            assert_bool(
+                eval_expr(&env, parse_ok("original == alias")).unwrap(),
+                true,
+            );
+        }
+
+        #[test]
+        fn separately_constructed_instances_are_not_equal() {
+            let env = Env::new_global();
+            declare_class(&env);
+            instantiate(&env, "first");
+            instantiate(&env, "second");
+
+            assert_bool(eval_expr(&env, parse_ok("first == second")).unwrap(), false);
         }
     }
 
