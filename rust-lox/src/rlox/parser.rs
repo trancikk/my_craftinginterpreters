@@ -121,6 +121,11 @@ pub enum Expr {
         object: Box<Expr>,
         name: Token,
     },
+    SetProperty {
+        object: Box<Expr>,
+        name: Token,
+        value: Box<Expr>
+    },
 }
 
 #[derive(PartialEq, Copy, Clone)]
@@ -480,6 +485,15 @@ impl<'src> Parser<'src> {
                         right: Box::new(r_value),
                     })
                 }
+                Expr::GetProperty {name, object } => {
+                    self.advance()?;
+                    let r_value = self.parse_assignment()?;
+                    Ok(Expr::SetProperty {
+                        name,
+                        value: Box::new(r_value),
+                        object
+                    })
+                },
                 _ => Self::produce_error_for_expression(
                     self.current_token
                         .clone()

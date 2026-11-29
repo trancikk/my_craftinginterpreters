@@ -455,6 +455,19 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
                 ))
             }
         }
+        Expr::SetProperty { name, object, value } => {
+            let target_object = eval_expr_ref(env, object)?;
+            if let Value::ClassInstance(class_instance) = target_object {
+                let value = eval_expr_ref(env, value)?;
+                class_instance.borrow_mut().set(name, value.clone());
+                Ok(value)
+            } else {
+                Err(RuntimeError::EvaluationError(
+                    format!("Cannot get property from {:?}", target_object),
+                    name.to_owned(),
+                ))
+            }
+        }
     }
 }
 

@@ -202,7 +202,13 @@ impl Resolver {
                 self.resolve_block(body)?;
                 self.end_scope()?;
             }
-            Expr::GetProperty { .. } => {}
+            Expr::GetProperty { object, .. } => {
+                self.resolve_expression(object)?
+            }
+            Expr::SetProperty { object, value, .. } => {
+                self.resolve_expression(object)?;
+                self.resolve_expression(value)?
+            }
         }
         Ok(())
     }
@@ -362,6 +368,7 @@ mod tests {
             }
             Expr::FunctionExpression { body, .. } => block_references(body, references),
             Expr::GetProperty { .. } => {}
+            Expr::SetProperty { .. } => {}
         }
     }
 
