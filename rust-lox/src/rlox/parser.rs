@@ -50,10 +50,17 @@ pub struct IdentifierExpr {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum FunctionType {
+    Method,
+    Function
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct FunctionDeclaration {
     pub(crate) args: Vec<Token>,
     pub(crate) name: IdentifierExpr,
     pub(crate) body: Block,
+    pub(crate) function_type: FunctionType
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -172,7 +179,7 @@ impl<'src> Parser<'src> {
                 For => self.parse_for(),
                 Fun => {
                     self.consume(&Fun, "Expected fun keyword")?;
-                    self.parse_fun_declaration()
+                    self.parse_fun_declaration(FunctionType::Method)
                 }
                 LeftBrace => self.parse_block_statement(),
                 Var => self.parse_declarations(),
@@ -209,7 +216,7 @@ impl<'src> Parser<'src> {
             && next_token.token_type != EOF
         {
             let token_clone = next_token.to_owned();
-            let fun_decl = self.parse_fun_declaration()?;
+            let fun_decl = self.parse_fun_declaration(FunctionType::Method)?;
             if let Statement::FunctionDeclaration(fun) = fun_decl {
                 funs.push(fun);
             } else {
@@ -247,7 +254,7 @@ impl<'src> Parser<'src> {
         }
     }
 
-    fn parse_fun_declaration(&mut self) -> Result<Statement, RloxError> {
+    fn parse_fun_declaration(&mut self, function_type: FunctionType) -> Result<Statement, RloxError> {
         let name = self.match_and_return(&Identifier);
         if let Ok(name) = name {
             self.fun_nesting += 1;
@@ -262,6 +269,7 @@ impl<'src> Parser<'src> {
                     hops: Unresolved,
                 },
                 body,
+                function_type,
             }))
         } else {
             let fun_expr = self.parse_fun_expression()?;
@@ -4096,7 +4104,7 @@ pub(crate) mod tests {
             #[test]
             fn parses_name_parameters_and_body() {
                 let statement = parse_statement_ok("fun add(left, right) { return left + right; }");
-                let Statement::FunctionDeclaration(FunctionDeclaration { name, args, body }) =
+                let Statement::FunctionDeclaration(FunctionDeclaration { name, args, body, .. }) =
                     statement
                 else {
                     panic!("expected function declaration");

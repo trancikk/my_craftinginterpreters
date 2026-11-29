@@ -241,7 +241,7 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
         }
         Statement::BreakStatement(token) => Ok(Break(token.to_owned())),
         Statement::FunctionDeclaration(function_declaration) => {
-            let FunctionDeclaration { args, name, body } = function_declaration;
+            let FunctionDeclaration { args, name, body, .. } = function_declaration;
             Env::define(
                 env,
                 name.token.lexeme.clone(),

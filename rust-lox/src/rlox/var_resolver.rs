@@ -102,23 +102,37 @@ impl Resolver {
                 }
             }
             Statement::FunctionDeclaration(function_declaration) => {
-                let FunctionDeclaration { name, args, body } = function_declaration;
-                self.declare_and_define(&name.token)?;
-
-                self.in_scope(|resolver| {
-                    for arg in args {
-                        resolver.declare_and_define(arg)?;
-                    }
-                    resolver.resolve_block(body)
-                })?
+                self.resolve_functional_declaration(function_declaration)?
             }
             Statement::ClassDeclaration { name, methods } => {
                 self.declare_and_define(&name.token)?;
+                for method in methods {
+                    self.resolve_functional_declaration(method)?
+                }
             }
         }
         Ok(())
     }
 
+    fn resolve_functional_declaration(
+        &mut self,
+        functional_declaration: &mut FunctionDeclaration,
+    ) -> Result<(), RloxError> {
+        let FunctionDeclaration {
+            name,
+            args,
+            body,
+            function_type,
+        } = functional_declaration;
+        self.declare_and_define(&name.token)?;
+
+        self.in_scope(|resolver| {
+            for arg in args {
+                resolver.declare_and_define(arg)?;
+            }
+            resolver.resolve_block(body)
+        })
+    }
     fn in_scope(
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<(), RloxError>,
@@ -202,9 +216,7 @@ impl Resolver {
                 self.resolve_block(body)?;
                 self.end_scope()?;
             }
-            Expr::GetProperty { object, .. } => {
-                self.resolve_expression(object)?
-            }
+            Expr::GetProperty { object, .. } => self.resolve_expression(object)?,
             Expr::SetProperty { object, value, .. } => {
                 self.resolve_expression(object)?;
                 self.resolve_expression(value)?
