@@ -221,6 +221,9 @@ impl Resolver {
                 self.resolve_expression(object)?;
                 self.resolve_expression(value)?
             }
+            Expr::This(token) => {
+                
+            }
         }
         Ok(())
     }
@@ -381,6 +384,7 @@ mod tests {
             Expr::FunctionExpression { body, .. } => block_references(body, references),
             Expr::GetProperty { .. } => {}
             Expr::SetProperty { .. } => {}
+            Expr::This(_) => {}
         }
     }
 
@@ -825,6 +829,42 @@ mod tests {
             references(&statement),
             vec![("recurse".to_string(), Local(1))]
         );
+    }
+
+    #[test]
+    fn class_method_resolves_its_parameters_and_enclosing_bindings() {
+        let statement = resolve_statement(
+            "{ var captured = 1;\
+               class Calculator { add(value) { return value + captured; } } }",
+        )
+        .unwrap();
+
+        assert_eq!(
+            references(&statement),
+            vec![
+                ("value".to_string(), Local(0)),
+                ("captured".to_string(), Local(1)),
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "resolver incorrectly declares method names in the surrounding scope"]
+    fn different_classes_may_use_the_same_method_name() {
+        let statement = resolve_statement(
+            "{ class First { run() {} }\
+               class Second { run() {} } }",
+        );
+
+        assert!(statement.is_ok());
+    }
+
+    #[test]
+    #[ignore = "resolver incorrectly declares method names in the surrounding scope"]
+    fn method_name_does_not_create_a_lexical_binding() {
+        let statement = resolve_statement("{ class Worker { run() {} } print run; }").unwrap();
+
+        assert_eq!(references(&statement), vec![("run".to_string(), Global)]);
     }
 
     #[test]

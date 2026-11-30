@@ -1,4 +1,4 @@
-use crate::rlox::environment::{Env, EnvRef, WeakEnvRef};
+use crate::rlox::environment::{Env, EnvRef};
 use crate::rlox::eval::RuntimeError::{IdentifierNotInitialized, IncorrectOperator, IncorrectType};
 use crate::rlox::eval::Value::{Boolean, CallableValue, Str, Undefined};
 use crate::rlox::parser::ExecFlow::{Break, Normal};
@@ -42,16 +42,24 @@ pub struct ClassInstance {
 }
 
 impl ClassInstance {
-    pub fn get(&self, token: &Token) -> Result<Value, RuntimeError> {
-        if let Some(field) = self.properties.get(&token.lexeme).cloned() {
+    pub fn get(instance: &Rc<RefCell<Self>>, token: &Token) -> Result<Value, RuntimeError> {
+        if let Some(field) = instance.borrow().properties.get(&token.lexeme).cloned() {
             Ok(field)
-        } else if let Some(method) = self.class.methods.get(&token.lexeme) {
-            Ok(CallableValue(Rc::new(method.to_owned())))
+        } else if let Some(method) = instance.borrow().class.methods.get(&token.lexeme) {
+            // let this_env = Env::from_env(&method.env);
+            // Env::define(
+            //     &this_env,
+            //     String::from("this"),
+            //     Value::ClassInstance(instance.to_owned()),
+            // );
+            let mut new_method = method.to_owned();
+            new_method.this = Some(instance.to_owned());
+            Ok(CallableValue(Rc::new(new_method)))
         } else {
             Err(RuntimeError::EvaluationError(
                 format!(
                     "Property not found on the instance of class {:?}",
-                    self.name
+                    instance.borrow().name
                 ),
                 token.to_owned(),
             ))
@@ -84,6 +92,7 @@ pub struct LoxFunction {
     pub params: Vec<String>,
     pub env: EnvRef,
     block: Block,
+    this: Option<Rc<RefCell<ClassInstance>>>
 }
 
 pub trait Callable: Debug {
@@ -156,7 +165,7 @@ impl Display for Value {
             Undefined => String::from("undefined"),
             CallableValue(fun) => format!("<fn {}>", fun.get_name()),
             Value::ClassInstance(class_instance) => {
-                format!("<class instance{:?}", class_instance)
+                format!("<class instance {:?}>", class_instance.borrow().name)
             }
         };
         write!(f, "{s}")
@@ -212,6 +221,7 @@ fn function_declaration_to_lox_function(
         block: body.clone(),
         params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
         env: env.clone(),
+        this: None
     }
 }
 
@@ -479,11 +489,12 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
             name: String::from("anon"),
             params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
             env: Env::from_env(env),
+            this: None
         }))),
         Expr::GetProperty { name, object } => {
             let expr_value = eval_expr_ref(env, object)?;
             if let Value::ClassInstance(class_instance) = expr_value {
-                class_instance.borrow().get(name)
+                ClassInstance::get(&class_instance, name)
             } else {
                 Err(RuntimeError::EvaluationError(
                     format!("Cannot get property from {:?}", expr_value),
@@ -506,6 +517,13 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
                     format!("Cannot get property from {:?}", target_object),
                     name.to_owned(),
                 ))
+            }
+        }
+        Expr::This(token) => {
+            if let Some(value) = Env::get(env, &token.lexeme) {
+                Ok(value)
+            } else {
+                Err(RuntimeError::IdentifierNotFound(token.to_owned()))
             }
         }
     }
@@ -3024,6 +3042,273 @@ mod tests {
             instantiate(&env, "second");
 
             assert_bool(eval_expr(&env, parse_ok("first == second")).unwrap(), false);
+        }
+    }
+
+    mod class_methods {
+        use super::*;
+        use crate::rlox::interpreter::RloxError;
+        use crate::rlox::parser::Parser;
+        use crate::rlox::scanner::Scanner;
+
+        fn evaluate_script(env: &EnvRef, source: &str) -> Result<Vec<ExecFlow>, RuntimeError> {
+            let mut parser = Parser::new(Scanner::new(source.lines()));
+            let mut results = Vec::new();
+
+            loop {
+                match parser.parse_statements() {
+                    Ok(statement) => results.push(eval_statement(env, statement)?),
+                    Err(RloxError::EOF) => return Ok(results),
+                    Err(error) => panic!("parse failed for {source:?}: {error}"),
+                }
+            }
+        }
+
+        fn declare(env: &EnvRef, source: &str) {
+            evaluate_script(env, source)
+                .unwrap_or_else(|error| panic!("evaluation failed for {source:?}: {error}"));
+        }
+
+        fn eval_in(env: &EnvRef, source: &str) -> Result<Value, RuntimeError> {
+            eval_expr(env, parse_ok(source))
+        }
+
+        #[test]
+        fn method_lookup_returns_a_callable_with_name_and_arity() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Calculator { add(left, right) { return left + right; } }
+                 var calculator = Calculator();",
+            );
+
+            let CallableValue(method) = eval_in(&env, "calculator.add").unwrap() else {
+                panic!("expected calculator.add to be callable");
+            };
+            assert_eq!(method.get_name(), "add");
+            assert_eq!(method.get_arity(), 2);
+        }
+
+        #[test]
+        fn method_can_be_called_directly() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Calculator { add(left, right) { return left + right; } }
+                 var calculator = Calculator();",
+            );
+
+            assert_number(eval_in(&env, "calculator.add(20, 22)").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn method_without_explicit_return_returns_nil() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Noop { run() { 42; } }
+                 var noop = Noop();",
+            );
+
+            assert_nil(eval_in(&env, "noop.run()").unwrap());
+        }
+
+        #[test]
+        fn method_can_read_a_binding_captured_when_the_class_is_declared() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "var offset = 2;
+                 class Calculator { add_offset(value) { return value + offset; } }
+                 var calculator = Calculator();",
+            );
+
+            assert_number(eval_in(&env, "calculator.add_offset(40)").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn method_can_be_stored_and_used_as_a_callback() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Calculator { double(value) { return value * 2; } }
+                 var calculator = Calculator();
+                 var callback = calculator.double;",
+            );
+
+            assert_number(eval_in(&env, "callback(21)").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn method_can_be_passed_directly_to_a_higher_order_function() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "fun invoke(callback, value) { return callback(value); }
+                 class Calculator { double(value) { return value * 2; } }
+                 var calculator = Calculator();",
+            );
+
+            assert_number(
+                eval_in(&env, "invoke(calculator.double, 21)").unwrap(),
+                42.0,
+            );
+        }
+
+        #[test]
+        fn instance_field_shadows_a_method_with_the_same_name() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Box { value() { return 1; } }
+                 var box = Box();
+                 box.value = 42;",
+            );
+
+            assert_number(eval_in(&env, "box.value").unwrap(), 42.0);
+            let error = eval_in(&env, "box.value()").unwrap_err();
+            assert!(matches!(
+                error,
+                RuntimeError::EvaluationError(message, _) if message.contains("is not callable")
+            ));
+        }
+
+        #[test]
+        fn too_few_method_arguments_is_an_error() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Calculator { add(left, right) { return left + right; } }
+                 var calculator = Calculator();",
+            );
+
+            let Err(RuntimeError::EvaluationError(message, token)) =
+                eval_in(&env, "calculator.add(1)")
+            else {
+                panic!("expected method arity error");
+            };
+            assert!(message.contains("Expected 2 arguments but got 1"));
+            assert_eq!(token.token_type, TokenType::RightParen);
+        }
+
+        #[test]
+        fn too_many_method_arguments_is_an_error() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Calculator { zero() { return 0; } }
+                 var calculator = Calculator();",
+            );
+
+            let Err(RuntimeError::EvaluationError(message, _)) =
+                eval_in(&env, "calculator.zero(1)")
+            else {
+                panic!("expected method arity error");
+            };
+            assert!(message.contains("Expected 0 arguments but got 1"));
+        }
+
+        #[test]
+        fn method_runtime_error_is_propagated() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Broken { run() { return missing; } }
+                 var broken = Broken();",
+            );
+
+            assert!(matches!(
+                eval_in(&env, "broken.run()"),
+                Err(RuntimeError::IdentifierNotFound(token)) if token.lexeme == "missing"
+            ));
+        }
+
+        #[test]
+        #[ignore = "`this` receiver expressions and method binding are not implemented"]
+        fn method_binds_this_to_the_receiver() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Box {
+                    get_value() { return this.value; }
+                 }
+                 var box = Box();
+                 box.value = 42;",
+            );
+
+            assert_number(eval_in(&env, "box.get_value()").unwrap(), 42.0);
+        }
+
+        #[test]
+        #[ignore = "`this` receiver expressions and method binding are not implemented"]
+        fn extracted_method_remains_bound_to_its_original_receiver() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Box {
+                    get_value() { return this.value; }
+                 }
+                 var box = Box();
+                 box.value = 42;
+                 var callback = box.get_value;",
+            );
+
+            assert_number(eval_in(&env, "callback()").unwrap(), 42.0);
+        }
+
+        #[test]
+        #[ignore = "`this` receiver expressions and method binding are not implemented"]
+        fn callbacks_from_different_instances_keep_distinct_receivers() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Box {
+                    get_value() { return this.value; }
+                 }
+                 var first = Box();
+                 first.value = 1;
+                 var second = Box();
+                 second.value = 2;
+                 var first_callback = first.get_value;
+                 var second_callback = second.get_value;",
+            );
+
+            assert_number(eval_in(&env, "first_callback()").unwrap(), 1.0);
+            assert_number(eval_in(&env, "second_callback()").unwrap(), 2.0);
+        }
+
+        #[test]
+        #[ignore = "`this` receiver expressions and method binding are not implemented"]
+        fn nested_callback_created_by_method_captures_this() {
+            let env = Env::new_global();
+            declare(
+                &env,
+                "class Box {
+                    callback() { return fun () { return this.value; }; }
+                 }
+                 var box = Box();
+                 box.value = 42;
+                 var callback = box.callback();",
+            );
+
+            assert_number(eval_in(&env, "callback()").unwrap(), 42.0);
+        }
+
+        #[test]
+        #[ignore = "`this` is not yet parsed or rejected by the resolver"]
+        fn this_outside_a_method_is_rejected() {
+            let mut parser = Parser::new(Scanner::new("print this;".lines()));
+            let mut statement = parser
+                .parse_statements()
+                .unwrap_or_else(|error| panic!("`this` should parse before resolution: {error}"));
+
+            let error = crate::rlox::var_resolver::Resolver::new()
+                .resolve_statement(&mut statement)
+                .expect_err("`this` outside a method should fail resolution");
+            assert!(matches!(
+                error,
+                RloxError::ResolverError(token) if token.lexeme == "this"
+            ));
         }
     }
 
