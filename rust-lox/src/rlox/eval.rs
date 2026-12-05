@@ -3138,21 +3138,42 @@ mod tests {
         }
 
         #[test]
-        fn constructor_call_returns_the_new_instance_despite_an_explicit_return() {
+        fn constructor_call_returns_the_new_instance_after_a_bare_return() {
             let env = Env::new_global();
-            evaluate(&env, "class Box { init() { return 42; } }");
+            evaluate(
+                &env,
+                "class Box {
+                    init() {
+                        this.value = 42;
+                        return;
+                        this.value = 0;
+                    }
+                 }",
+            );
             evaluate(&env, "var box = Box();");
 
             assert!(matches!(
                 Env::get(&env, "box"),
                 Some(Value::ClassInstance(_))
             ));
+            assert_number(eval_expr(&env, parse_ok("box.value")).unwrap(), 42.0);
         }
 
         #[test]
-        fn directly_called_initializer_returns_its_receiver() {
+        fn directly_called_initializer_implicitly_returns_its_receiver() {
             let env = Env::new_global();
-            evaluate(&env, "class Box { init() { return 42; } }");
+            evaluate(&env, "class Box { init() {} }");
+            evaluate(&env, "var box = Box();");
+
+            let receiver = Env::get(&env, "box").expect("expected box instance");
+            let result = eval_expr(&env, parse_ok("box.init()")).unwrap();
+            assert!(result == receiver, "initializer should return its receiver");
+        }
+
+        #[test]
+        fn directly_called_initializer_with_bare_return_returns_its_receiver() {
+            let env = Env::new_global();
+            evaluate(&env, "class Box { init() { return; } }");
             evaluate(&env, "var box = Box();");
 
             let receiver = Env::get(&env, "box").expect("expected box instance");

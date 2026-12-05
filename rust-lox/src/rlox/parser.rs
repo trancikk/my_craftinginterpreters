@@ -53,6 +53,8 @@ pub struct IdentifierExpr {
 pub enum FunctionType {
     Method,
     Function,
+    Init,
+    None
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -222,10 +224,11 @@ impl<'src> Parser<'src> {
         {
             let token_clone = next_token.to_owned();
             let fun_decl = self.parse_fun_declaration(FunctionType::Method)?;
-            if let Statement::FunctionDeclaration(fun) = fun_decl {
+            if let Statement::FunctionDeclaration(mut fun) = fun_decl {
                 if fun.name.token.lexeme == "init" {
                     arity = fun.args.len() as u8;
                     init_token = Some(fun.name.token.clone());
+                    fun.function_type = FunctionType::Init;
                 }
                 funs.push(fun);
             } else {

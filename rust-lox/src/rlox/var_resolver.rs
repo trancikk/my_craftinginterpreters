@@ -1,14 +1,18 @@
 use crate::rlox::interpreter::RloxError;
-use crate::rlox::parser::{Block, Expr, FunctionDeclaration, IdentifierExpr, Statement};
+use crate::rlox::parser::{
+    Block, Expr, FunctionDeclaration, FunctionType, IdentifierExpr, Statement,
+};
 use crate::rlox::token::Token;
 use crate::rlox::var_resolver::Resolution::{Global, Local};
 use std::cmp::PartialEq;
 use std::collections::HashMap;
+use crate::rlox::interpreter::RloxError::ResolverError;
 
 pub struct Resolver {
     scopes: Vec<HashMap<String, Identifier>>,
     pub config: ResolverConfig,
     current_class: ClassType,
+    current_function_type: FunctionType,
 }
 
 pub struct ResolverConfig {
@@ -42,6 +46,7 @@ impl Resolver {
                 report_unused: false,
             },
             current_class: ClassType::None,
+            current_function_type: FunctionType::None,
         }
     }
 
@@ -105,13 +110,18 @@ impl Resolver {
                 self.resolve_statement(body)?;
             }
             Statement::BreakStatement(_) => {}
-            Statement::ReturnStatement(_, expr) => {
+            Statement::ReturnStatement(token, expr) => {
                 if let Some(expr) = expr {
+                    if self.current_function_type == FunctionType::Init {
+                        return Err(ResolverError(token.clone()));
+                    }
                     self.resolve_expression(expr)?;
                 }
             }
             Statement::FunctionDeclaration(function_declaration) => {
-                self.resolve_functional_declaration(function_declaration)?
+                self.current_function_type = FunctionType::Function;
+                self.resolve_functional_declaration(function_declaration)?;
+                self.current_function_type = FunctionType::None;
             }
             Statement::ClassDeclaration { name, methods, .. } => {
                 self.current_class = ClassType::Class;
@@ -137,14 +147,17 @@ impl Resolver {
             body,
             function_type,
         } = functional_declaration;
+        self.current_function_type = function_type.clone();
         self.declare_and_define(&name.token)?;
 
-        self.in_scope(|resolver| {
+        let result = self.in_scope(|resolver| {
             for arg in args {
                 resolver.declare_and_define(arg)?;
             }
             resolver.resolve_block(body)
-        })
+        });
+        self.current_function_type = FunctionType::None;
+        result
     }
     fn in_scope(
         &mut self,
@@ -879,6 +892,23 @@ mod tests {
             references(&statement),
             vec![("value".to_string(), Local(0))]
         );
+    }
+
+    #[test]
+    fn constructor_may_use_a_bare_return() {
+        let statement = resolve_statement("class Box { init() { return; } }");
+
+        assert!(statement.is_ok());
+    }
+
+    #[test]
+    fn constructor_may_not_return_an_explicit_value() {
+        let error = resolve_statement("class Box { init() { return 42; } }").unwrap_err();
+
+        assert!(matches!(
+            error,
+            RloxError::ResolverError(token) if token.lexeme == "return"
+        ));
     }
 
     #[test]
