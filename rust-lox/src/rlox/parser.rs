@@ -84,6 +84,7 @@ pub enum Statement {
     ClassDeclaration {
         name: IdentifierExpr,
         methods: Vec<FunctionDeclaration>,
+        init: Option<Token>,
     },
 }
 
@@ -122,6 +123,7 @@ pub enum Expr {
         args: Vec<Expr>,
     },
     FunctionExpression {
+        token: Token,
         args: Vec<Token>,
         body: Block,
     },
@@ -211,7 +213,7 @@ impl<'src> Parser<'src> {
         let name = self.consume(&Identifier, "Expected Class name identifier")?;
         self.consume(&LeftBrace, "Expected { before class body")?;
         let mut funs: Vec<FunctionDeclaration> = vec![];
-
+        let mut init_token = None;
         while let Ok(next_token) = self.peek()
             && next_token.token_type != RightBrace
             && next_token.token_type != EOF
@@ -219,6 +221,9 @@ impl<'src> Parser<'src> {
             let token_clone = next_token.to_owned();
             let fun_decl = self.parse_fun_declaration(FunctionType::Method)?;
             if let Statement::FunctionDeclaration(fun) = fun_decl {
+                if fun.name.token.lexeme == "init" {
+                    init_token = Some(fun.name.token.clone());
+                }
                 funs.push(fun);
             } else {
                 return Err(ParserError(
@@ -233,6 +238,7 @@ impl<'src> Parser<'src> {
                 token: name,
                 hops: Unresolved,
             },
+            init: init_token,
             methods: funs,
         })
     }
@@ -664,11 +670,16 @@ impl<'src> Parser<'src> {
     fn parse_fun_expression(&mut self) -> Result<Expr, RloxError> {
         self.fun_nesting += 1;
         self.should_not_match(&Identifier)?;
-        self.consume(&LeftParen, "Expect '(' after function name")?;
+        let mut token = self.consume(&LeftParen, "Expect '(' after function name")?;
+        token.lexeme = format!("anon {}", token.lexeme);
         let params = self.parse_fun_args()?;
         let body = self.parse_block()?;
         self.fun_nesting -= 1;
-        Ok(Expr::FunctionExpression { args: params, body })
+        Ok(Expr::FunctionExpression {
+            args: params,
+            body,
+            token,
+        })
     }
 
     fn primary(&mut self) -> Result<Expr, RloxError> {
@@ -4000,12 +4011,42 @@ pub(crate) mod tests {
         #[test]
         fn parses_empty_class_declaration() {
             let statement = parse_statement_ok("class Box {}");
-            let Statement::ClassDeclaration { name, methods } = statement else {
+            let Statement::ClassDeclaration {
+                name,
+                methods,
+                init,
+            } = statement
+            else {
                 panic!("expected class declaration");
             };
 
             assert_eq!(name.token.lexeme, "Box");
             assert!(methods.is_empty());
+            assert!(init.is_none());
+        }
+
+        #[test]
+        fn records_the_init_method_token_as_the_constructor() {
+            let statement = parse_statement_ok("class Box { init(value) { this.value = value; } }");
+            let Statement::ClassDeclaration { methods, init, .. } = statement else {
+                panic!("expected class declaration");
+            };
+
+            assert_eq!(methods.len(), 1);
+            assert_eq!(methods[0].name.token.lexeme, "init");
+            let init = init.expect("expected an init token");
+            assert_eq!(init.lexeme, "init");
+            assert_eq!(init.line, methods[0].name.token.line);
+        }
+
+        #[test]
+        fn ordinary_methods_do_not_create_a_constructor_token() {
+            let statement = parse_statement_ok("class Box { value() { return 42; } }");
+            let Statement::ClassDeclaration { init, .. } = statement else {
+                panic!("expected class declaration");
+            };
+
+            assert!(init.is_none());
         }
 
         #[test]
@@ -4137,7 +4178,7 @@ pub(crate) mod tests {
         }
 
         fn function_expression(expr: &Expr) -> (&[Token], &Block) {
-            let Expr::FunctionExpression { args, body } = expr else {
+            let Expr::FunctionExpression { args, body, .. } = expr else {
                 panic!("expected function expression, got {expr:?}");
             };
             (args, body)
@@ -4330,7 +4371,11 @@ pub(crate) mod tests {
 
                 assert!(matches!(
                     statement,
-                    Statement::ExprStatement(Expr::FunctionExpression { ref args, ref body })
+                    Statement::ExprStatement(Expr::FunctionExpression {
+                        ref args,
+                        ref body,
+                        ..
+                    })
                         if args.is_empty() && body.statements.is_empty()
                 ));
             }

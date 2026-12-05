@@ -113,7 +113,7 @@ impl Resolver {
             Statement::FunctionDeclaration(function_declaration) => {
                 self.resolve_functional_declaration(function_declaration)?
             }
-            Statement::ClassDeclaration { name, methods } => {
+            Statement::ClassDeclaration { name, methods, .. } => {
                 self.current_class = ClassType::Class;
                 self.declare_and_define(&name.token)?;
                 self.begin_scope();
@@ -220,7 +220,11 @@ impl Resolver {
                 }
                 self.resolve_expression(callee)?;
             }
-            Expr::FunctionExpression { args, body } => {
+            Expr::FunctionExpression {
+                args,
+                body,
+                token: _,
+            } => {
                 self.begin_scope();
                 for arg in args {
                     self.declare_and_define(arg)?;
@@ -396,8 +400,11 @@ mod tests {
                 }
             }
             Expr::FunctionExpression { body, .. } => block_references(body, references),
-            Expr::GetProperty { .. } => {}
-            Expr::SetProperty { .. } => {}
+            Expr::GetProperty { object, .. } => expression_references(object, references),
+            Expr::SetProperty { object, value, .. } => {
+                expression_references(object, references);
+                expression_references(value, references);
+            }
             Expr::This(_) => {}
         }
     }
@@ -857,9 +864,30 @@ mod tests {
             references(&statement),
             vec![
                 ("value".to_string(), Local(0)),
-                ("captured".to_string(), Local(1)),
+                ("captured".to_string(), Local(2)),
             ]
         );
+    }
+
+    #[test]
+    fn constructor_resolves_its_parameters() {
+        let statement =
+            resolve_statement("{ class Box { init(value) { this.value = value; } } }").unwrap();
+
+        assert_eq!(
+            references(&statement),
+            vec![("value".to_string(), Local(0))]
+        );
+    }
+
+    #[test]
+    fn this_after_a_class_declaration_is_rejected() {
+        let error = resolve_statement("{ class Box {} print this; }").unwrap_err();
+
+        assert!(matches!(
+            error,
+            RloxError::ResolverError(token) if token.lexeme == "this"
+        ));
     }
 
     #[test]

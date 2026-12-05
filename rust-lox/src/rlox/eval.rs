@@ -32,6 +32,7 @@ pub struct Class {
     name: String,
     methods: HashMap<String, LoxFunction>,
     self_ref: RefCell<Weak<Class>>,
+    init_token: Option<Token>,
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +43,17 @@ pub struct ClassInstance {
 }
 
 impl ClassInstance {
+    pub fn new(class: &Class) -> Result<ClassInstance, RuntimeError> {
+        Ok(ClassInstance {
+            name: class.name.to_owned(),
+            properties: Default::default(),
+            class: class
+                .self_ref
+                .borrow()
+                .upgrade()
+                .expect("Class should be still alive"),
+        })
+    }
     pub fn get(instance: &Rc<RefCell<Self>>, token: &Token) -> Result<Value, RuntimeError> {
         if let Some(field) = instance.borrow().properties.get(&token.lexeme).cloned() {
             Ok(field)
@@ -73,6 +85,7 @@ impl ClassInstance {
         self.properties.insert(token.lexeme.clone(), value);
     }
 }
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -91,7 +104,7 @@ impl PartialEq for Value {
 
 #[derive(Debug, Clone)]
 pub struct LoxFunction {
-    pub name: String,
+    pub name: Token,
     pub params: Vec<String>,
     pub env: EnvRef,
     block: Block,
@@ -128,7 +141,7 @@ impl Callable for LoxFunction {
     }
 
     fn get_name(&self) -> String {
-        self.name.clone()
+        self.name.lexeme.clone()
     }
 
     fn get_arity(&self) -> u8 {
@@ -138,15 +151,19 @@ impl Callable for LoxFunction {
 
 impl Callable for Class {
     fn call(&self, args: Vec<Value>) -> Result<Value, RuntimeError> {
-        Ok(Value::ClassInstance(Rc::new(RefCell::new(ClassInstance {
-            name: self.name.clone(),
-            properties: Default::default(),
-            class: self
-                .self_ref
-                .borrow()
-                .upgrade()
-                .expect("Class should be still alive"),
-        }))))
+        let new = Rc::new(RefCell::new(ClassInstance::new(self)?));
+        if let Some(token) = self.init_token.clone() {
+            let init_method = ClassInstance::get(&new, &token)?;
+            if let CallableValue(method) = init_method {
+                method.call(args)?;
+            } else {
+                return Err(RuntimeError::EvaluationError(
+                    "Expected function as constructor".to_owned(),
+                    token,
+                ));
+            }
+        }
+        Ok(Value::ClassInstance(new))
     }
 
     fn get_name(&self) -> String {
@@ -220,7 +237,7 @@ fn function_declaration_to_lox_function(
         args, name, body, ..
     } = function_declaration;
     LoxFunction {
-        name: name.token.lexeme.clone(),
+        name: name.token.clone(),
         block: body.clone(),
         params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
         env: env.clone(),
@@ -302,9 +319,14 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
             };
             Ok(ExecFlow::Return(result))
         }
-        Statement::ClassDeclaration { name, methods } => {
+        Statement::ClassDeclaration {
+            name,
+            methods,
+            init,
+        } => {
             let class = Rc::new(Class {
                 name: name.token.lexeme.clone(),
+                init_token: init.clone(),
                 methods: methods
                     .iter()
                     .map(|method| {
@@ -487,9 +509,9 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
                 ))
             }
         }
-        Expr::FunctionExpression { args, body } => Ok(CallableValue(Rc::new(LoxFunction {
+        Expr::FunctionExpression { args, body, token } => Ok(CallableValue(Rc::new(LoxFunction {
             block: body.clone(),
-            name: String::from("anon"),
+            name: token.to_owned(),
             params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
             env: Env::from_env(env),
             this: None,
@@ -3048,6 +3070,79 @@ mod tests {
         }
     }
 
+    mod class_constructors {
+        use super::*;
+        use crate::rlox::parser::tests::parse_statement_ok;
+
+        fn evaluate(env: &EnvRef, source: &str) -> ExecFlow {
+            eval_statement(env, parse_statement_ok(source))
+                .unwrap_or_else(|error| panic!("evaluation failed for {source:?}: {error}"))
+        }
+
+        #[test]
+        fn class_arity_matches_its_constructor_parameters() {
+            let env = Env::new_global();
+            evaluate(&env, "class Pair { init(left, right) {} }");
+
+            let Some(CallableValue(class)) = Env::get(&env, "Pair") else {
+                panic!("expected Pair to be callable");
+            };
+            assert_eq!(class.get_arity(), 2);
+        }
+
+        #[test]
+        fn zero_arity_constructor_runs_when_an_instance_is_created() {
+            let env = Env::new_global();
+            evaluate(&env, "class Box { init() { this.value = 42; } }");
+            evaluate(&env, "var box = Box();");
+
+            assert_number(eval_expr(&env, parse_ok("box.value")).unwrap(), 42.0);
+        }
+
+        #[test]
+        fn constructor_receives_arguments_and_initializes_the_instance() {
+            let env = Env::new_global();
+            evaluate(
+                &env,
+                "class Pair {
+                    init(left, right) {
+                        this.left = left;
+                        this.right = right;
+                    }
+                 }",
+            );
+            evaluate(&env, "var pair = Pair(20, 22);");
+
+            assert_number(
+                eval_expr(&env, parse_ok("pair.left + pair.right")).unwrap(),
+                42.0,
+            );
+        }
+
+        #[test]
+        fn constructor_call_returns_the_new_instance_despite_an_explicit_return() {
+            let env = Env::new_global();
+            evaluate(&env, "class Box { init() { return 42; } }");
+            evaluate(&env, "var box = Box();");
+
+            assert!(matches!(
+                Env::get(&env, "box"),
+                Some(Value::ClassInstance(_))
+            ));
+        }
+
+        #[test]
+        fn directly_called_initializer_returns_its_receiver() {
+            let env = Env::new_global();
+            evaluate(&env, "class Box { init() { return 42; } }");
+            evaluate(&env, "var box = Box();");
+
+            let receiver = Env::get(&env, "box").expect("expected box instance");
+            let result = eval_expr(&env, parse_ok("box.init()")).unwrap();
+            assert!(result == receiver, "initializer should return its receiver");
+        }
+    }
+
     mod class_methods {
         use super::*;
         use crate::rlox::interpreter::RloxError;
@@ -3566,9 +3661,9 @@ mod tests {
                 let Some(CallableValue(function)) = Env::get(&env, "f") else {
                     panic!("expected f to be bound to a callable");
                 };
-                assert_eq!(function.get_name(), "anon");
+                assert_eq!(function.get_name(), "anon (");
                 assert_eq!(function.get_arity(), 2);
-                assert_eq!(CallableValue(function).to_string(), "<fn anon>");
+                assert_eq!(CallableValue(function).to_string(), "<fn anon (>");
             }
 
             #[test]
