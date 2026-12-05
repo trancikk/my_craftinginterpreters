@@ -180,7 +180,7 @@ impl<'src> Parser<'src> {
                 For => self.parse_for(),
                 Fun => {
                     self.consume(&Fun, "Expected fun keyword")?;
-                    self.parse_fun_declaration(FunctionType::Method)
+                    self.parse_fun_declaration(FunctionType::Function)
                 }
                 LeftBrace => self.parse_block_statement(),
                 Var => self.parse_declarations(),
@@ -4174,7 +4174,7 @@ pub(crate) mod tests {
             }
 
             #[test]
-            #[ignore = "top-level named functions are incorrectly tagged as methods"]
+            // #[ignore = "top-level named functions are incorrectly tagged as methods"]
             fn named_function_is_tagged_as_a_function() {
                 let statement = parse_statement_ok("fun noop() {}");
                 let Statement::FunctionDeclaration(FunctionDeclaration { function_type, .. }) =

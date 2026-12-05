@@ -1,0 +1,8 @@
+{
+    var captured = 1;
+    class Calculator {
+     add(value) {
+        return value + captured;
+     }
+   }
+}

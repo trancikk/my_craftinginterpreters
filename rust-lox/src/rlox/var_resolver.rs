@@ -2,11 +2,13 @@ use crate::rlox::interpreter::RloxError;
 use crate::rlox::parser::{Block, Expr, FunctionDeclaration, IdentifierExpr, Statement};
 use crate::rlox::token::Token;
 use crate::rlox::var_resolver::Resolution::{Global, Local};
+use std::cmp::PartialEq;
 use std::collections::HashMap;
 
 pub struct Resolver {
     scopes: Vec<HashMap<String, Identifier>>,
     pub config: ResolverConfig,
+    current_class: ClassType,
 }
 
 pub struct ResolverConfig {
@@ -18,6 +20,12 @@ pub enum Resolution {
     Unresolved,
     Global,
     Local(u16),
+}
+
+#[derive(PartialEq, Debug, Clone)]
+pub(crate) enum ClassType {
+    None,
+    Class,
 }
 
 pub(crate) struct Identifier {
@@ -33,6 +41,7 @@ impl Resolver {
             config: ResolverConfig {
                 report_unused: false,
             },
+            current_class: ClassType::None,
         }
     }
 
@@ -105,10 +114,13 @@ impl Resolver {
                 self.resolve_functional_declaration(function_declaration)?
             }
             Statement::ClassDeclaration { name, methods } => {
+                self.current_class = ClassType::Class;
                 self.declare_and_define(&name.token)?;
+                self.begin_scope();
                 for method in methods {
                     self.resolve_functional_declaration(method)?
                 }
+                self.end_scope()?;
             }
         }
         Ok(())
@@ -222,7 +234,9 @@ impl Resolver {
                 self.resolve_expression(value)?
             }
             Expr::This(token) => {
-                
+                if self.current_class == ClassType::None {
+                    return Err(RloxError::ResolverError(token.to_owned()));
+                }
             }
         }
         Ok(())
@@ -849,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "resolver incorrectly declares method names in the surrounding scope"]
+    // #[ignore = "resolver incorrectly declares method names in the surrounding scope"]
     fn different_classes_may_use_the_same_method_name() {
         let statement = resolve_statement(
             "{ class First { run() {} }\
@@ -860,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "resolver incorrectly declares method names in the surrounding scope"]
+    // #[ignore = "resolver incorrectly declares method names in the surrounding scope"]
     fn method_name_does_not_create_a_lexical_binding() {
         let statement = resolve_statement("{ class Worker { run() {} } print run; }").unwrap();
 

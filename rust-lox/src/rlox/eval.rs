@@ -46,14 +46,17 @@ impl ClassInstance {
         if let Some(field) = instance.borrow().properties.get(&token.lexeme).cloned() {
             Ok(field)
         } else if let Some(method) = instance.borrow().class.methods.get(&token.lexeme) {
-            // let this_env = Env::from_env(&method.env);
-            // Env::define(
-            //     &this_env,
-            //     String::from("this"),
-            //     Value::ClassInstance(instance.to_owned()),
-            // );
+            let this_env = Env::from_env(&method.env);
+            let this_instance = instance.to_owned();
+            Env::define(
+                &this_env,
+                String::from("this"),
+                Value::ClassInstance(this_instance.clone()),
+            );
             let mut new_method = method.to_owned();
-            new_method.this = Some(instance.to_owned());
+            new_method.env = this_env;
+            new_method.this = Some(this_instance);
+
             Ok(CallableValue(Rc::new(new_method)))
         } else {
             Err(RuntimeError::EvaluationError(
@@ -92,7 +95,7 @@ pub struct LoxFunction {
     pub params: Vec<String>,
     pub env: EnvRef,
     block: Block,
-    this: Option<Rc<RefCell<ClassInstance>>>
+    this: Option<Rc<RefCell<ClassInstance>>>,
 }
 
 pub trait Callable: Debug {
@@ -221,7 +224,7 @@ fn function_declaration_to_lox_function(
         block: body.clone(),
         params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
         env: env.clone(),
-        this: None
+        this: None,
     }
 }
 
@@ -489,7 +492,7 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
             name: String::from("anon"),
             params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
             env: Env::from_env(env),
-            this: None
+            this: None,
         }))),
         Expr::GetProperty { name, object } => {
             let expr_value = eval_expr_ref(env, object)?;
@@ -3224,7 +3227,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "`this` receiver expressions and method binding are not implemented"]
+        // #[ignore = "`this` receiver expressions and method binding are not implemented"]
         fn method_binds_this_to_the_receiver() {
             let env = Env::new_global();
             declare(
@@ -3240,7 +3243,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "`this` receiver expressions and method binding are not implemented"]
+        // #[ignore = "`this` receiver expressions and method binding are not implemented"]
         fn extracted_method_remains_bound_to_its_original_receiver() {
             let env = Env::new_global();
             declare(
@@ -3257,7 +3260,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "`this` receiver expressions and method binding are not implemented"]
+        // #[ignore = "`this` receiver expressions and method binding are not implemented"]
         fn callbacks_from_different_instances_keep_distinct_receivers() {
             let env = Env::new_global();
             declare(
@@ -3278,7 +3281,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "`this` receiver expressions and method binding are not implemented"]
+        // #[ignore = "`this` receiver expressions and method binding are not implemented"]
         fn nested_callback_created_by_method_captures_this() {
             let env = Env::new_global();
             declare(
@@ -3295,7 +3298,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "`this` is not yet parsed or rejected by the resolver"]
+        // #[ignore = "`this` is not yet parsed or rejected by the resolver"]
         fn this_outside_a_method_is_rejected() {
             let mut parser = Parser::new(Scanner::new("print this;".lines()));
             let mut statement = parser
