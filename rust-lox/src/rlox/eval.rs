@@ -33,6 +33,7 @@ pub struct Class {
     methods: HashMap<String, LoxFunction>,
     self_ref: RefCell<Weak<Class>>,
     init_token: Option<Token>,
+    arity: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +110,7 @@ pub struct LoxFunction {
     pub env: EnvRef,
     block: Block,
     this: Option<Rc<RefCell<ClassInstance>>>,
+    is_init: bool,
 }
 
 pub trait Callable: Debug {
@@ -126,13 +128,21 @@ impl Callable for LoxFunction {
         }
         let value = eval_block_ref(&local_env, &self.block)?;
         match value {
-            Normal(value) | ExecFlow::Return(value) => Ok({
-                if let Some(value) = value {
-                    value
+            Normal(value) | ExecFlow::Return(value) => {
+                if self.is_init {
+                    Env::get(&local_env, "this").ok_or(RuntimeError::EvaluationError(
+                        "this is not defined".to_owned(), self.name.to_owned()
+                    ))
                 } else {
-                    Value::Nil
+                    Ok({
+                        if let Some(value) = value {
+                            value
+                        } else {
+                            Value::Nil
+                        }
+                    })
                 }
-            }),
+            }
             Break(token) => Err(RuntimeError::EvaluationError(
                 String::from("Unexpected break returned from function"),
                 token,
@@ -171,7 +181,7 @@ impl Callable for Class {
     }
 
     fn get_arity(&self) -> u8 {
-        0
+        self.arity
     }
 }
 
@@ -242,6 +252,7 @@ fn function_declaration_to_lox_function(
         params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
         env: env.clone(),
         this: None,
+        is_init: false
     }
 }
 
@@ -323,16 +334,22 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
             name,
             methods,
             init,
+            arity,
         } => {
             let class = Rc::new(Class {
+                arity: arity.to_owned(),
                 name: name.token.lexeme.clone(),
                 init_token: init.clone(),
                 methods: methods
                     .iter()
                     .map(|method| {
+                        let mut resolved_method = function_declaration_to_lox_function(method, env);
+                        if method.name.token.lexeme == "init" {
+                            resolved_method.is_init = true
+                        };
                         (
                             method.name.token.lexeme.clone(),
-                            function_declaration_to_lox_function(method, env),
+                            resolved_method,
                         )
                     })
                     .collect(),
@@ -515,6 +532,7 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
             params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
             env: Env::from_env(env),
             this: None,
+            is_init: false
         }))),
         Expr::GetProperty { name, object } => {
             let expr_value = eval_expr_ref(env, object)?;

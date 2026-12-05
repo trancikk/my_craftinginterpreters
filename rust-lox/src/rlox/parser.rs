@@ -85,6 +85,7 @@ pub enum Statement {
         name: IdentifierExpr,
         methods: Vec<FunctionDeclaration>,
         init: Option<Token>,
+        arity: u8
     },
 }
 
@@ -214,6 +215,7 @@ impl<'src> Parser<'src> {
         self.consume(&LeftBrace, "Expected { before class body")?;
         let mut funs: Vec<FunctionDeclaration> = vec![];
         let mut init_token = None;
+        let mut arity = 0;
         while let Ok(next_token) = self.peek()
             && next_token.token_type != RightBrace
             && next_token.token_type != EOF
@@ -222,6 +224,7 @@ impl<'src> Parser<'src> {
             let fun_decl = self.parse_fun_declaration(FunctionType::Method)?;
             if let Statement::FunctionDeclaration(fun) = fun_decl {
                 if fun.name.token.lexeme == "init" {
+                    arity = fun.args.len() as u8;
                     init_token = Some(fun.name.token.clone());
                 }
                 funs.push(fun);
@@ -234,6 +237,7 @@ impl<'src> Parser<'src> {
         }
         self.consume(&RightBrace, "Expected } after class body")?;
         Ok(ClassDeclaration {
+            arity,
             name: IdentifierExpr {
                 token: name,
                 hops: Unresolved,
@@ -4015,6 +4019,7 @@ pub(crate) mod tests {
                 name,
                 methods,
                 init,
+                arity
             } = statement
             else {
                 panic!("expected class declaration");

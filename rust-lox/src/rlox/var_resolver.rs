@@ -120,6 +120,7 @@ impl Resolver {
                 for method in methods {
                     self.resolve_functional_declaration(method)?
                 }
+                self.current_class = ClassType::None;
                 self.end_scope()?;
             }
         }
