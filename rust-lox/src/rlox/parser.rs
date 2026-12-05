@@ -52,6 +52,7 @@ pub struct IdentifierExpr {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FunctionType {
     Method,
+    Anon,
     Function,
     Init,
     None

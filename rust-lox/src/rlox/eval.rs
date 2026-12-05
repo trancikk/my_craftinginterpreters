@@ -3,7 +3,7 @@ use crate::rlox::eval::RuntimeError::{IdentifierNotInitialized, IncorrectOperato
 use crate::rlox::eval::Value::{Boolean, CallableValue, Str, Undefined};
 use crate::rlox::parser::ExecFlow::{Break, Normal};
 use crate::rlox::parser::{
-    Block, ExecFlow, Expr, FunctionDeclaration,
+    Block, ExecFlow, Expr, FunctionDeclaration, FunctionType,
     Literal::{False, FloatNumber, Nil, Number, StringL, True},
     Statement,
 };
@@ -105,12 +105,12 @@ impl PartialEq for Value {
 
 #[derive(Debug, Clone)]
 pub struct LoxFunction {
+    function_type: FunctionType,
     pub name: Token,
     pub params: Vec<String>,
     pub env: EnvRef,
     block: Block,
     this: Option<Rc<RefCell<ClassInstance>>>,
-    is_init: bool,
 }
 
 pub trait Callable: Debug {
@@ -129,9 +129,10 @@ impl Callable for LoxFunction {
         let value = eval_block_ref(&local_env, &self.block)?;
         match value {
             Normal(value) | ExecFlow::Return(value) => {
-                if self.is_init {
+                if self.function_type == FunctionType::Init {
                     Env::get(&local_env, "this").ok_or(RuntimeError::EvaluationError(
-                        "this is not defined".to_owned(), self.name.to_owned()
+                        "this is not defined".to_owned(),
+                        self.name.to_owned(),
                     ))
                 } else {
                     Ok({
@@ -244,7 +245,10 @@ fn function_declaration_to_lox_function(
     env: &EnvRef,
 ) -> LoxFunction {
     let FunctionDeclaration {
-        args, name, body, ..
+        args,
+        name,
+        body,
+        function_type,
     } = function_declaration;
     LoxFunction {
         name: name.token.clone(),
@@ -252,7 +256,7 @@ fn function_declaration_to_lox_function(
         params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
         env: env.clone(),
         this: None,
-        is_init: false
+        function_type: function_type.to_owned(),
     }
 }
 
@@ -343,13 +347,9 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
                 methods: methods
                     .iter()
                     .map(|method| {
-                        let mut resolved_method = function_declaration_to_lox_function(method, env);
-                        if method.name.token.lexeme == "init" {
-                            resolved_method.is_init = true
-                        };
                         (
                             method.name.token.lexeme.clone(),
-                            resolved_method,
+                            function_declaration_to_lox_function(method, env),
                         )
                     })
                     .collect(),
@@ -532,7 +532,7 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
             params: args.iter().map(|arg| arg.lexeme.clone()).collect(),
             env: Env::from_env(env),
             this: None,
-            is_init: false
+            function_type: FunctionType::Anon,
         }))),
         Expr::GetProperty { name, object } => {
             let expr_value = eval_expr_ref(env, object)?;
