@@ -1,6 +1,6 @@
 use crate::rlox::environment::{Env, EnvRef};
 use crate::rlox::eval::RuntimeError::{IdentifierNotInitialized, IncorrectOperator, IncorrectType};
-use crate::rlox::eval::Value::{Boolean, CallableValue, Str, Undefined};
+use crate::rlox::eval::Value::{Boolean, CallableValue, ClassValue, Str, Undefined};
 use crate::rlox::parser::ExecFlow::{Break, Normal};
 use crate::rlox::parser::{
     Block, ExecFlow, Expr, FunctionDeclaration, FunctionType,
@@ -24,6 +24,7 @@ pub enum Value {
     Nil,
     Undefined,
     CallableValue(Rc<dyn Callable>),
+    ClassValue(Rc<Class>),
     ClassInstance(Rc<RefCell<ClassInstance>>),
 }
 
@@ -31,6 +32,7 @@ pub enum Value {
 pub struct Class {
     name: String,
     methods: HashMap<String, LoxFunction>,
+    static_methods: HashMap<String, LoxFunction>,
     self_ref: RefCell<Weak<Class>>,
     init_token: Option<Token>,
     arity: u8,
@@ -98,12 +100,13 @@ impl PartialEq for Value {
             // Compare pointer addresses in memory
             (CallableValue(a), CallableValue(b)) => Rc::ptr_eq(a, b),
             (Value::ClassInstance(a), Value::ClassInstance(b)) => Rc::ptr_eq(a, b),
+            (ClassValue(a), ClassValue(b)) => a.get_name() == b.get_name(),
             _ => false,
         }
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LoxFunction {
     function_type: FunctionType,
     pub name: Token,
@@ -118,6 +121,13 @@ pub trait Callable: Debug {
     fn get_name(&self) -> String;
 
     fn get_arity(&self) -> u8;
+}
+
+impl Debug for LoxFunction {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let s = format!("{:?} - {:?}", self.function_type, self.name.lexeme);
+        write!(f, "{}", s)
+    }
 }
 
 impl Callable for LoxFunction {
@@ -198,6 +208,7 @@ impl Display for Value {
             Value::ClassInstance(class_instance) => {
                 format!("<class instance {:?}>", class_instance.borrow().name)
             }
+            Value::ClassValue(class) => format!("<class {:?}>", class.get_name()),
         };
         write!(f, "{s}")
     }
@@ -337,6 +348,7 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
         Statement::ClassDeclaration {
             name,
             methods,
+            static_methods,
             init,
             arity,
         } => {
@@ -353,10 +365,19 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
                         )
                     })
                     .collect(),
+                static_methods: static_methods
+                    .iter()
+                    .map(|method| {
+                        (
+                            method.name.token.lexeme.clone(),
+                            function_declaration_to_lox_function(method, env),
+                        )
+                    })
+                    .collect(),
                 self_ref: Default::default(),
             });
             *class.self_ref.borrow_mut() = Rc::downgrade(&class);
-            Env::define(env, name.token.lexeme.clone(), CallableValue(class));
+            Env::define(env, name.token.lexeme.clone(), ClassValue(class));
             Ok(Normal(None))
         }
     }
@@ -503,11 +524,11 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
             args,
         } => {
             let callee = eval_expr_ref(env, callee)?;
+            let args = args
+                .iter()
+                .map(|arg| eval_expr_ref(env, arg))
+                .collect::<Result<Vec<_>, _>>()?;
             if let CallableValue(fun) = callee {
-                let args = args
-                    .iter()
-                    .map(|arg| eval_expr_ref(env, arg))
-                    .collect::<Result<Vec<_>, _>>()?;
                 if args.len() as u8 != fun.get_arity() {
                     return Err(RuntimeError::EvaluationError(
                         format!(
@@ -519,6 +540,18 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
                     ));
                 }
                 fun.call(args)
+            } else if let ClassValue(class) = callee {
+                if args.len() as u8 != class.get_arity() {
+                    return Err(RuntimeError::EvaluationError(
+                        format!(
+                            "Expected {:?} arguments but got {:?}",
+                            class.get_arity(),
+                            args.len()
+                        ),
+                        paren.clone(),
+                    ));
+                }
+                class.call(args)
             } else {
                 Err(RuntimeError::EvaluationError(
                     format!("{:?} is not callable", callee),
@@ -536,13 +569,22 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
         }))),
         Expr::GetProperty { name, object } => {
             let expr_value = eval_expr_ref(env, object)?;
-            if let Value::ClassInstance(class_instance) = expr_value {
-                ClassInstance::get(&class_instance, name)
-            } else {
-                Err(RuntimeError::EvaluationError(
+            match expr_value {
+                Value::ClassInstance(instance) => ClassInstance::get(&instance, name),
+                ClassValue(class) => {
+                    if let Some(method) = class.static_methods.get(&name.lexeme) {
+                        Ok(CallableValue(Rc::new(method.to_owned())))
+                    } else {
+                        Err(RuntimeError::EvaluationError(
+                            format!("Static method does not exist on {:?}", class.name),
+                            name.to_owned(),
+                        ))
+                    }
+                }
+                _ => Err(RuntimeError::EvaluationError(
                     format!("Cannot get property from {:?}", expr_value),
                     name.to_owned(),
-                ))
+                )),
             }
         }
         Expr::SetProperty {
@@ -594,13 +636,13 @@ mod tests {
     }
 
     fn eval_parse(input: &str) -> Result<Value, RuntimeError> {
-        let mut env = Env::new_global();
-        eval_expr(&mut env, parse_ok(input))
+        let env = Env::new_global();
+        eval_expr(&env, parse_ok(input))
     }
 
     fn eval_expr_ok(expr: Expr) -> Value {
         let mut env = Env::new_global();
-        eval_expr(&mut env, expr).unwrap_or_else(|e| panic!("eval failed: {e}"))
+        eval_expr(&env, expr).unwrap_or_else(|e| panic!("eval failed: {e}"))
     }
 
     fn get_type_name(value: &Value) -> &'static str {
@@ -611,7 +653,8 @@ mod tests {
             Value::Nil => "nil",
             Undefined => "undefined",
             CallableValue(_) => "callable",
-            Value::ClassInstance(class_instance) => "class_instance",
+            Value::ClassInstance(_) => "class_instance",
+            ClassValue(_) => "class",
         }
     }
 
@@ -630,8 +673,8 @@ mod tests {
     }
 
     fn assert_incorrect_type_expr(expr: Expr, expected_type: &str) {
-        let mut env = Env::new_global();
-        assert_incorrect_type(eval_expr(&mut env, expr), expected_type);
+        let env = Env::new_global();
+        assert_incorrect_type(eval_expr(&env, expr), expected_type);
     }
 
     fn assert_incorrect_operator(result: Result<Value, RuntimeError>, expected: TokenType) {
@@ -2927,8 +2970,8 @@ mod tests {
             let env = Env::new_global();
             declare_class(&env);
 
-            let Some(CallableValue(class)) = Env::get(&env, "Box") else {
-                panic!("expected Box to be callable");
+            let Some(ClassValue(class)) = Env::get(&env, "Box") else {
+                panic!("expected Box to be class");
             };
             assert_eq!(class.get_name(), "Box");
             assert_eq!(class.get_arity(), 0);
@@ -3102,8 +3145,8 @@ mod tests {
             let env = Env::new_global();
             evaluate(&env, "class Pair { init(left, right) {} }");
 
-            let Some(CallableValue(class)) = Env::get(&env, "Pair") else {
-                panic!("expected Pair to be callable");
+            let Some(ClassValue(class)) = Env::get(&env, "Pair") else {
+                panic!("expected Pair to be class");
             };
             assert_eq!(class.get_arity(), 2);
         }
@@ -3445,6 +3488,278 @@ mod tests {
             assert!(matches!(
                 error,
                 RloxError::ResolverError(token) if token.lexeme == "this"
+            ));
+        }
+    }
+
+    mod class_challenge_static_methods {
+        use super::*;
+        use crate::rlox::interpreter::RloxError;
+        use crate::rlox::parser::Parser;
+        use crate::rlox::scanner::Scanner;
+
+        fn evaluate_script(env: &EnvRef, source: &str) -> Result<(), RuntimeError> {
+            let mut parser = Parser::new(Scanner::new(source.lines()));
+
+            loop {
+                match parser.parse_statements() {
+                    Ok(statement) => {
+                        eval_statement(env, statement)?;
+                    }
+                    Err(RloxError::EOF) => return Ok(()),
+                    Err(error) => panic!("parse failed for {source:?}: {error}"),
+                }
+            }
+        }
+
+        fn eval_in(env: &EnvRef, source: &str) -> Result<Value, RuntimeError> {
+            eval_expr(env, parse_ok(source))
+        }
+
+        #[test]
+        fn static_method_is_called_on_the_class() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Math {
+                    class square(n) {
+                        return n * n;
+                    }
+                 }",
+            )
+            .unwrap();
+
+            assert_number(eval_in(&env, "Math.square(3)").unwrap(), 9.0);
+        }
+
+        #[test]
+        fn static_method_can_capture_its_declaration_environment() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "var scale = 2;
+                 class Math {
+                    class scale(n) {
+                        return n * scale;
+                    }
+                 }",
+            )
+            .unwrap();
+
+            assert_number(eval_in(&env, "Math.scale(21)").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn extracted_static_method_remains_callable() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Math {
+                    class square(n) {
+                        return n * n;
+                    }
+                 }
+                var square = Math.square;",
+            )
+            .unwrap();
+
+            assert_number(eval_in(&env, "square(4)").unwrap(), 16.0);
+        }
+
+        #[test]
+        fn static_method_is_not_available_on_an_instance() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Math {
+                    class square(n) {
+                        return n * n;
+                    }
+                 }
+                 var math = Math();",
+            )
+            .unwrap();
+
+            assert!(
+                eval_in(&env, "math.square(3)").is_err(),
+                "static methods must not be inherited by instances"
+            );
+        }
+
+        #[test]
+        fn static_method_rejects_the_wrong_number_of_arguments() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Math {
+                    class square(n) {
+                        return n * n;
+                    }
+                 }",
+            )
+            .unwrap();
+
+            let Err(RuntimeError::EvaluationError(message, _)) = eval_in(&env, "Math.square()")
+            else {
+                panic!("expected a static method arity error");
+            };
+            assert!(message.contains("Expected 1 arguments but got 0"));
+        }
+    }
+
+    mod class_challenge_getters_and_setters {
+        use super::*;
+        use crate::rlox::interpreter::RloxError;
+        use crate::rlox::parser::Parser;
+        use crate::rlox::scanner::Scanner;
+
+        fn evaluate_script(env: &EnvRef, source: &str) -> Result<(), RuntimeError> {
+            let mut parser = Parser::new(Scanner::new(source.lines()));
+
+            loop {
+                match parser.parse_statements() {
+                    Ok(statement) => {
+                        eval_statement(env, statement)?;
+                    }
+                    Err(RloxError::EOF) => return Ok(()),
+                    Err(error) => panic!("parse failed for {source:?}: {error}"),
+                }
+            }
+        }
+
+        fn eval_in(env: &EnvRef, source: &str) -> Result<Value, RuntimeError> {
+            eval_expr(env, parse_ok(source))
+        }
+
+        #[test]
+        fn getter_runs_when_its_property_is_read() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Circle {
+                    init(radius) {
+                        this.radius = radius;
+                    }
+
+                    area {
+                        return 3.141592653 * this.radius * this.radius;
+                    }
+                 }
+                 var circle = Circle(4);",
+            )
+            .unwrap();
+
+            let Value::Number(area) = eval_in(&env, "circle.area").unwrap() else {
+                panic!("expected the area getter to return a number");
+            };
+            assert!((area - 50.265482448).abs() < 0.000000001);
+        }
+
+        #[test]
+        fn getter_is_evaluated_again_on_each_read() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Counter {
+                    init() {
+                        this.count = 0;
+                    }
+
+                    next {
+                        this.count = this.count + 1;
+                        return this.count;
+                    }
+                 }
+                 var counter = Counter();
+                 var first = counter.next;
+                 var second = counter.next;",
+            )
+            .unwrap();
+
+            assert_number(eval_in(&env, "first").unwrap(), 1.0);
+            assert_number(eval_in(&env, "second").unwrap(), 2.0);
+        }
+
+        #[test]
+        fn getter_result_can_participate_in_a_property_chain() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Wrapper {
+                    init(value) {
+                        this.value = value;
+                    }
+
+                    wrapped {
+                        return this.value;
+                    }
+                 }
+                 class Box {}
+                 var box = Box();
+                 box.answer = 42;
+                 var wrapper = Wrapper(box);",
+            )
+            .unwrap();
+
+            assert_number(eval_in(&env, "wrapper.wrapped.answer").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn assignment_uses_the_existing_field_setter_and_shadows_a_getter() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Box {
+                    value {
+                        return 1;
+                    }
+                 }
+                 var box = Box();
+                 box.value = 42;",
+            )
+            .unwrap();
+
+            assert_number(eval_in(&env, "box.value").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn getter_is_not_a_method_that_can_be_called_with_parentheses() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Box {
+                    value {
+                        return 42;
+                    }
+                 }
+                 var box = Box();",
+            )
+            .unwrap();
+
+            let Err(RuntimeError::EvaluationError(message, _)) = eval_in(&env, "box.value()")
+            else {
+                panic!("expected calling a getter result to fail");
+            };
+            assert!(message.contains("is not callable"));
+        }
+
+        #[test]
+        fn runtime_error_inside_a_getter_is_propagated() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                "class Broken {
+                    value {
+                        return missing;
+                    }
+                 }
+                 var broken = Broken();",
+            )
+            .unwrap();
+
+            assert!(matches!(
+                eval_in(&env, "broken.value"),
+                Err(RuntimeError::IdentifierNotFound(token)) if token.lexeme == "missing"
             ));
         }
     }

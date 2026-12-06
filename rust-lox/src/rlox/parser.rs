@@ -52,10 +52,11 @@ pub struct IdentifierExpr {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FunctionType {
     Method,
+    Static,
     Anon,
     Function,
     Init,
-    None
+    None,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,8 +88,9 @@ pub enum Statement {
     ClassDeclaration {
         name: IdentifierExpr,
         methods: Vec<FunctionDeclaration>,
+        static_methods: Vec<FunctionDeclaration>,
         init: Option<Token>,
-        arity: u8
+        arity: u8,
     },
 }
 
@@ -217,6 +219,7 @@ impl<'src> Parser<'src> {
         let name = self.consume(&Identifier, "Expected Class name identifier")?;
         self.consume(&LeftBrace, "Expected { before class body")?;
         let mut funs: Vec<FunctionDeclaration> = vec![];
+        let mut static_funs: Vec<FunctionDeclaration> = vec![];
         let mut init_token = None;
         let mut arity = 0;
         while let Ok(next_token) = self.peek()
@@ -224,14 +227,23 @@ impl<'src> Parser<'src> {
             && next_token.token_type != EOF
         {
             let token_clone = next_token.to_owned();
-            let fun_decl = self.parse_fun_declaration(FunctionType::Method)?;
+            let functional_type = if let Ok(_token) = self.match_and_return(&Class) {
+                FunctionType::Static
+            } else {
+                FunctionType::Method
+            };
+            let fun_decl = self.parse_fun_declaration(functional_type)?;
             if let Statement::FunctionDeclaration(mut fun) = fun_decl {
-                if fun.name.token.lexeme == "init" {
-                    arity = fun.args.len() as u8;
-                    init_token = Some(fun.name.token.clone());
-                    fun.function_type = FunctionType::Init;
+                if fun.function_type != FunctionType::Static {
+                    if fun.name.token.lexeme == "init" {
+                        arity = fun.args.len() as u8;
+                        init_token = Some(fun.name.token.clone());
+                        fun.function_type = FunctionType::Init;
+                    }
+                    funs.push(fun);
+                } else {
+                    static_funs.push(fun);
                 }
-                funs.push(fun);
             } else {
                 return Err(ParserError(
                     token_clone,
@@ -248,6 +260,7 @@ impl<'src> Parser<'src> {
             },
             init: init_token,
             methods: funs,
+            static_methods: static_funs
         })
     }
 
@@ -4019,11 +4032,12 @@ pub(crate) mod tests {
         #[test]
         fn parses_empty_class_declaration() {
             let statement = parse_statement_ok("class Box {}");
-            let Statement::ClassDeclaration {
+            let ClassDeclaration {
                 name,
                 methods,
                 init,
-                arity
+                arity,
+                static_methods
             } = statement
             else {
                 panic!("expected class declaration");
