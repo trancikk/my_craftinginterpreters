@@ -57,6 +57,7 @@ pub enum FunctionType {
     Function,
     Init,
     None,
+    Getter,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -260,7 +261,7 @@ impl<'src> Parser<'src> {
             },
             init: init_token,
             methods: funs,
-            static_methods: static_funs
+            static_methods: static_funs,
         })
     }
 
@@ -284,13 +285,23 @@ impl<'src> Parser<'src> {
 
     fn parse_fun_declaration(
         &mut self,
-        function_type: FunctionType,
+        mut function_type: FunctionType,
     ) -> Result<Statement, RloxError> {
         let name = self.match_and_return(&Identifier);
         if let Ok(name) = name {
             self.fun_nesting += 1;
-            self.consume(&LeftParen, "Expect '(' after function name")?;
-            let params = self.parse_fun_args()?;
+            let params = if let Err(e) = self.consume(&LeftParen, "Expect '(' after function name")
+            {
+                if function_type == FunctionType::Method {
+                    function_type = FunctionType::Getter;
+                    vec![]
+                } else {
+                    return Err(e);
+                }
+            } else {
+                self.parse_fun_args()?
+            };
+
             let body = self.parse_block()?;
             self.fun_nesting -= 1;
             Ok(Statement::FunctionDeclaration(FunctionDeclaration {
@@ -4037,7 +4048,7 @@ pub(crate) mod tests {
                 methods,
                 init,
                 arity,
-                static_methods
+                static_methods,
             } = statement
             else {
                 panic!("expected class declaration");

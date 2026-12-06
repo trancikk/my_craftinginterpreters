@@ -60,27 +60,35 @@ impl ClassInstance {
     pub fn get(instance: &Rc<RefCell<Self>>, token: &Token) -> Result<Value, RuntimeError> {
         if let Some(field) = instance.borrow().properties.get(&token.lexeme).cloned() {
             Ok(field)
-        } else if let Some(method) = instance.borrow().class.methods.get(&token.lexeme) {
-            let this_env = Env::from_env(&method.env);
-            let this_instance = instance.to_owned();
-            Env::define(
-                &this_env,
-                String::from("this"),
-                Value::ClassInstance(this_instance.clone()),
-            );
-            let mut new_method = method.to_owned();
-            new_method.env = this_env;
-            new_method.this = Some(this_instance);
-
-            Ok(CallableValue(Rc::new(new_method)))
         } else {
-            Err(RuntimeError::EvaluationError(
-                format!(
-                    "Property not found on the instance of class {:?}",
-                    instance.borrow().name
-                ),
-                token.to_owned(),
-            ))
+            let method = {
+                let instance = instance.borrow();
+                instance.class.methods.get(&token.lexeme).cloned()
+            };
+            if let Some(mut method) = method {
+                let this_env = Env::from_env(&method.env);
+                let this_instance = instance.to_owned();
+                Env::define(
+                    &this_env,
+                    String::from("this"),
+                    Value::ClassInstance(this_instance.clone()),
+                );
+                method.env = this_env;
+                method.this = Some(this_instance);
+                if method.function_type == FunctionType::Getter {
+                    return method.call(vec![]);
+                }
+                Ok(CallableValue(Rc::new(method)))
+            } else {
+                Err(RuntimeError::EvaluationError(
+                    format!(
+                        "Property not found on the instance of class {:?}",
+                        instance.borrow().name
+                    ),
+                    token.to_owned(),
+                ))
+            }
+
         }
     }
 
