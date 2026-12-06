@@ -1,9 +1,10 @@
 use crate::rlox::environment::{Env, EnvRef};
 use crate::rlox::eval::RuntimeError::{IdentifierNotInitialized, IncorrectOperator, IncorrectType};
 use crate::rlox::eval::Value::{Boolean, CallableValue, ClassValue, Str, Undefined};
+use crate::rlox::interpreter::RloxError;
 use crate::rlox::parser::ExecFlow::{Break, Normal};
 use crate::rlox::parser::{
-    Block, ExecFlow, Expr, FunctionDeclaration, FunctionType,
+    Block, ExecFlow, Expr, FunctionDeclaration, FunctionType, IdentifierExpr,
     Literal::{False, FloatNumber, Nil, Number, StringL, True},
     Statement,
 };
@@ -34,8 +35,21 @@ pub struct Class {
     methods: HashMap<String, LoxFunction>,
     static_methods: HashMap<String, LoxFunction>,
     self_ref: RefCell<Weak<Class>>,
+    super_class: Option<Rc<Class>>,
     init_token: Option<Token>,
     arity: u8,
+}
+
+impl Class {
+    pub fn get(&self, token: &Token) -> Option<LoxFunction> {
+        let method = self.methods.get(&token.lexeme);
+        if method.is_some() {
+            method.cloned()
+        } else {
+            let super_class = self.super_class.as_ref()?;
+            super_class.get(token)
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -63,7 +77,7 @@ impl ClassInstance {
         } else {
             let method = {
                 let instance = instance.borrow();
-                instance.class.methods.get(&token.lexeme).cloned()
+                instance.class.get(token)
             };
             if let Some(mut method) = method {
                 let this_env = Env::from_env(&method.env);
@@ -88,7 +102,6 @@ impl ClassInstance {
                     token.to_owned(),
                 ))
             }
-
         }
     }
 
@@ -359,11 +372,26 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
             static_methods,
             init,
             arity,
+            super_class,
         } => {
+            let super_class = if let Some(super_class) = super_class {
+                let resolved_class = eval_identifier(env, super_class)?;
+                if let ClassValue(class) = resolved_class {
+                    Some(class)
+                } else {
+                    return Err(RuntimeError::EvaluationError(
+                        "Super class must be a class".to_owned(),
+                        super_class.token.to_owned(),
+                    ));
+                }
+            } else {
+                None
+            };
             let class = Rc::new(Class {
                 arity: arity.to_owned(),
                 name: name.token.lexeme.clone(),
                 init_token: init.clone(),
+                super_class,
                 methods: methods
                     .iter()
                     .map(|method| {
@@ -513,19 +541,7 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
             let msg = format!("Missing left operand for token {token}");
             Err(RuntimeError::EvaluationError(msg, token.clone()))
         }
-        Expr::IdentifierExpression(ident_expr) => {
-            if let Some(identifier_value) =
-                Env::get_at(env, &ident_expr.token.lexeme, &ident_expr.hops)
-            {
-                if identifier_value == Undefined {
-                    Err(IdentifierNotInitialized(ident_expr.token.clone()))
-                } else {
-                    Ok(identifier_value)
-                }
-            } else {
-                Err(RuntimeError::IdentifierNotFound(ident_expr.token.clone()))
-            }
-        }
+        Expr::IdentifierExpression(ident_expr) => eval_identifier(env, ident_expr),
         Expr::CallableExpression {
             callee,
             paren,
@@ -619,6 +635,18 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
                 Err(RuntimeError::IdentifierNotFound(token.to_owned()))
             }
         }
+    }
+}
+
+fn eval_identifier(env: &EnvRef, ident_expr: &IdentifierExpr) -> Result<Value, RuntimeError> {
+    if let Some(identifier_value) = Env::get_at(env, &ident_expr.token.lexeme, &ident_expr.hops) {
+        if identifier_value == Undefined {
+            Err(IdentifierNotInitialized(ident_expr.token.clone()))
+        } else {
+            Ok(identifier_value)
+        }
+    } else {
+        Err(RuntimeError::IdentifierNotFound(ident_expr.token.clone()))
     }
 }
 

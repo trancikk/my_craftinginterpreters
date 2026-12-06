@@ -92,6 +92,7 @@ pub enum Statement {
         static_methods: Vec<FunctionDeclaration>,
         init: Option<Token>,
         arity: u8,
+        super_class: Option<IdentifierExpr>
     },
 }
 
@@ -218,6 +219,15 @@ impl<'src> Parser<'src> {
 
     fn parse_class_declaration(&mut self) -> Result<Statement, RloxError> {
         let name = self.consume(&Identifier, "Expected Class name identifier")?;
+        let super_class = if let Ok(brace) = self.match_and_return(&Less) {
+            let identifier = self.consume(&Identifier, "Expected super class after < ")?;
+            Some(IdentifierExpr {
+                token: identifier,
+                hops: Unresolved
+            })
+        } else {
+            None
+        };
         self.consume(&LeftBrace, "Expected { before class body")?;
         let mut funs: Vec<FunctionDeclaration> = vec![];
         let mut static_funs: Vec<FunctionDeclaration> = vec![];
@@ -262,6 +272,7 @@ impl<'src> Parser<'src> {
             init: init_token,
             methods: funs,
             static_methods: static_funs,
+            super_class
         })
     }
 
@@ -4049,6 +4060,7 @@ pub(crate) mod tests {
                 init,
                 arity,
                 static_methods,
+                super_class
             } = statement
             else {
                 panic!("expected class declaration");

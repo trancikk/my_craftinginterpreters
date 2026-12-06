@@ -1,4 +1,5 @@
 use crate::rlox::interpreter::RloxError;
+use crate::rlox::interpreter::RloxError::ResolverError;
 use crate::rlox::parser::{
     Block, Expr, FunctionDeclaration, FunctionType, IdentifierExpr, Statement,
 };
@@ -6,7 +7,6 @@ use crate::rlox::token::Token;
 use crate::rlox::var_resolver::Resolution::{Global, Local};
 use std::cmp::PartialEq;
 use std::collections::HashMap;
-use crate::rlox::interpreter::RloxError::ResolverError;
 
 pub struct Resolver {
     scopes: Vec<HashMap<String, Identifier>>,
@@ -123,7 +123,18 @@ impl Resolver {
                 self.resolve_functional_declaration(function_declaration)?;
                 self.current_function_type = FunctionType::None;
             }
-            Statement::ClassDeclaration { name, methods, .. } => {
+            Statement::ClassDeclaration {
+                name,
+                methods,
+                super_class,
+                ..
+            } => {
+                if let Some(super_class) = super_class {
+                    if super_class.token.lexeme == name.token.lexeme {
+                        return Err(ResolverError(super_class.token.to_owned()));
+                    }
+                    self.resolve_identifier(super_class)?;
+                }
                 self.current_class = ClassType::Class;
                 self.declare_and_define(&name.token)?;
                 self.begin_scope();
@@ -174,7 +185,7 @@ impl Resolver {
         if let Some(value) = self.get_value(token_lexeme)
             && !value.is_init
         {
-            Err(RloxError::ResolverError(ident.token.clone()))
+            Err(ResolverError(ident.token.clone()))
         } else {
             let token_lexeme = &ident.token.lexeme;
             let mut resolution = Global;
