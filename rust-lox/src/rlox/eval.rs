@@ -3528,6 +3528,306 @@ mod tests {
         }
     }
 
+    mod class_inheritance {
+        use super::*;
+        use crate::rlox::interpreter::RloxError;
+        use crate::rlox::parser::Parser;
+        use crate::rlox::scanner::Scanner;
+        use crate::rlox::var_resolver::Resolver;
+
+        fn evaluate_script(env: &EnvRef, source: &str) -> Result<(), RuntimeError> {
+            let mut parser = Parser::new(Scanner::new(source.lines()));
+
+            loop {
+                match parser.parse_statements() {
+                    Ok(statement) => {
+                        eval_statement(env, statement)?;
+                    }
+                    Err(RloxError::EOF) => return Ok(()),
+                    Err(error) => panic!("parse failed for {source:?}: {error}"),
+                }
+            }
+        }
+
+        fn evaluate_resolved_script(env: &EnvRef, source: &str) -> Result<(), RuntimeError> {
+            let mut parser = Parser::new(Scanner::new(source.lines()));
+            let mut resolver = Resolver::new();
+
+            loop {
+                match parser.parse_statements() {
+                    Ok(mut statement) => {
+                        resolver
+                            .resolve_statement(&mut statement)
+                            .unwrap_or_else(|error| {
+                                panic!("resolution failed for {source:?}: {error}")
+                            });
+                        eval_statement(env, statement)?;
+                    }
+                    Err(RloxError::EOF) => return Ok(()),
+                    Err(error) => panic!("parse failed for {source:?}: {error}"),
+                }
+            }
+        }
+
+        fn eval_in(env: &EnvRef, source: &str) -> Result<Value, RuntimeError> {
+            eval_expr(env, parse_ok(source))
+        }
+
+        fn resolve_one(source: &str) -> Result<(), RloxError> {
+            let mut parser = Parser::new(Scanner::new(source.lines()));
+            let mut statement = parser.parse_statements()?;
+            Resolver::new().resolve_statement(&mut statement)
+        }
+
+        #[test]
+        fn subclass_inherits_a_method() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                r#"
+                class Doughnut {
+                    cook() {
+                        return "Fry until golden brown.";
+                    }
+                }
+                class BostonCream < Doughnut {}
+                var doughnut = BostonCream();
+                "#,
+            )
+            .unwrap();
+
+            assert_str(
+                eval_in(&env, "doughnut.cook()").unwrap(),
+                "Fry until golden brown.",
+            );
+        }
+
+        #[test]
+        fn inherited_method_lookup_walks_multiple_superclasses() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                r#"
+                class A {
+                    method() { return "A"; }
+                }
+                class B < A {}
+                class C < B {}
+                var instance = C();
+                "#,
+            )
+            .unwrap();
+
+            assert_str(eval_in(&env, "instance.method()").unwrap(), "A");
+        }
+
+        #[test]
+        fn subclass_method_overrides_inherited_method() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                r#"
+                class A {
+                    method() { return "A"; }
+                }
+                class B < A {
+                    method() { return "B"; }
+                }
+                var instance = B();
+                "#,
+            )
+            .unwrap();
+
+            assert_str(eval_in(&env, "instance.method()").unwrap(), "B");
+        }
+
+        #[test]
+        fn inherited_method_binds_this_to_subclass_instance() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                r#"
+                class A {
+                    value() { return this.number; }
+                }
+                class B < A {}
+                var instance = B();
+                instance.number = 42;
+                "#,
+            )
+            .unwrap();
+
+            assert_number(eval_in(&env, "instance.value()").unwrap(), 42.0);
+        }
+
+        #[test]
+        fn superclass_must_be_a_class() {
+            let env = Env::new_global();
+            let error = evaluate_script(
+                &env,
+                r#"
+                var NotAClass = "not a class";
+                class Subclass < NotAClass {}
+                "#,
+            )
+            .unwrap_err();
+
+            assert!(matches!(
+                error,
+                RuntimeError::EvaluationError(message, token)
+                    if message.contains("Super class must be a class")
+                        && token.lexeme == "NotAClass"
+            ));
+        }
+
+        #[test]
+        fn undefined_superclass_is_an_error() {
+            let error =
+                evaluate_script(&Env::new_global(), "class Subclass < Missing {}").unwrap_err();
+
+            assert!(matches!(
+                error,
+                RuntimeError::IdentifierNotFound(token) if token.lexeme == "Missing"
+            ));
+        }
+
+        #[test]
+        fn missing_inherited_method_is_an_error() {
+            let env = Env::new_global();
+            evaluate_script(&env, "class A {} class B < A {} var instance = B();").unwrap();
+
+            assert!(matches!(
+                eval_in(&env, "instance.missing"),
+                Err(RuntimeError::EvaluationError(message, token))
+                    if message.contains("Property not found") && token.lexeme == "missing"
+            ));
+        }
+
+        #[test]
+        fn class_cannot_inherit_from_itself() {
+            let error = resolve_one("class Oops < Oops {}").unwrap_err();
+
+            assert!(matches!(
+                error,
+                RloxError::ResolverError(token) if token.lexeme == "Oops"
+            ));
+        }
+
+        #[test]
+        #[ignore = "known issue: subclasses do not inherit initializer arity or execution"]
+        fn subclass_inherits_initializer() {
+            let env = Env::new_global();
+            evaluate_script(
+                &env,
+                r#"
+                class Base {
+                    init(value) {
+                        this.value = value;
+                    }
+                }
+                class Derived < Base {}
+                var instance = Derived(42);
+                "#,
+            )
+            .unwrap();
+
+            assert_number(eval_in(&env, "instance.value").unwrap(), 42.0);
+        }
+
+        #[test]
+        #[ignore = "`super` expressions are not implemented yet"]
+        fn super_calls_the_overridden_superclass_method() {
+            let env = Env::new_global();
+            evaluate_resolved_script(
+                &env,
+                r#"
+                class A {
+                    method() { return "A method"; }
+                }
+                class B < A {
+                    method() { return "B method"; }
+                    test() { return super.method(); }
+                }
+                class C < B {}
+                var result = C().test();
+                "#,
+            )
+            .unwrap();
+
+            assert_eq!(
+                Env::get(&env, "result"),
+                Some(Value::Str("A method".to_string()))
+            );
+        }
+
+        #[test]
+        #[ignore = "`super` expressions are not implemented yet"]
+        fn super_method_is_bound_to_the_current_receiver() {
+            let env = Env::new_global();
+            evaluate_resolved_script(
+                &env,
+                r#"
+                class A {
+                    method() { return this.value; }
+                }
+                class B < A {
+                    method() { return super.method(); }
+                }
+                var instance = B();
+                instance.value = 42;
+                var result = instance.method();
+                "#,
+            )
+            .unwrap();
+
+            assert_eq!(Env::get(&env, "result"), Some(Value::Number(42.0)));
+        }
+
+        #[test]
+        #[ignore = "`super` expressions are not implemented yet"]
+        fn missing_super_method_is_a_runtime_error() {
+            let error = evaluate_resolved_script(
+                &Env::new_global(),
+                r#"
+                class A {}
+                class B < A {
+                    method() { return super.missing(); }
+                }
+                B().method();
+                "#,
+            )
+            .unwrap_err();
+
+            assert!(matches!(
+                error,
+                RuntimeError::EvaluationError(message, token)
+                    if message.contains("Property not found") && token.lexeme == "missing"
+            ));
+        }
+
+        #[test]
+        #[ignore = "`super` expressions are not implemented yet"]
+        fn super_outside_a_class_is_rejected() {
+            let error = resolve_one("super.method();").unwrap_err();
+
+            assert!(matches!(
+                error,
+                RloxError::ResolverError(token) if token.lexeme == "super"
+            ));
+        }
+
+        #[test]
+        #[ignore = "`super` expressions are not implemented yet"]
+        fn super_in_a_class_without_a_superclass_is_rejected() {
+            let error = resolve_one("class A { method() { return super.method(); } }").unwrap_err();
+
+            assert!(matches!(
+                error,
+                RloxError::ResolverError(token) if token.lexeme == "super"
+            ));
+        }
+    }
+
     mod class_challenge_static_methods {
         use super::*;
         use crate::rlox::interpreter::RloxError;
