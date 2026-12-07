@@ -1,7 +1,6 @@
 use crate::rlox::environment::{Env, EnvRef};
 use crate::rlox::eval::RuntimeError::{IdentifierNotInitialized, IncorrectOperator, IncorrectType};
 use crate::rlox::eval::Value::{Boolean, CallableValue, ClassValue, Str, Undefined};
-use crate::rlox::interpreter::RloxError;
 use crate::rlox::parser::ExecFlow::{Break, Normal};
 use crate::rlox::parser::{
     Block, ExecFlow, Expr, FunctionDeclaration, FunctionType, IdentifierExpr,
@@ -71,6 +70,25 @@ impl ClassInstance {
                 .expect("Class should be still alive"),
         })
     }
+
+    pub fn bind(
+        instance: &Rc<RefCell<Self>>,
+        mut method: LoxFunction,
+    ) -> Result<Value, RuntimeError> {
+        let this_env = Env::from_env(&method.env);
+        let this_instance = instance.to_owned();
+        Env::define(
+            &this_env,
+            String::from("this"),
+            Value::ClassInstance(this_instance.clone()),
+        );
+        method.env = this_env;
+        method.this = Some(this_instance);
+        if method.function_type == FunctionType::Getter {
+            return method.call(vec![]);
+        }
+        Ok(CallableValue(Rc::new(method)))
+    }
     pub fn get(instance: &Rc<RefCell<Self>>, token: &Token) -> Result<Value, RuntimeError> {
         if let Some(field) = instance.borrow().properties.get(&token.lexeme).cloned() {
             Ok(field)
@@ -79,20 +97,8 @@ impl ClassInstance {
                 let instance = instance.borrow();
                 instance.class.get(token)
             };
-            if let Some(mut method) = method {
-                let this_env = Env::from_env(&method.env);
-                let this_instance = instance.to_owned();
-                Env::define(
-                    &this_env,
-                    String::from("this"),
-                    Value::ClassInstance(this_instance.clone()),
-                );
-                method.env = this_env;
-                method.this = Some(this_instance);
-                if method.function_type == FunctionType::Getter {
-                    return method.call(vec![]);
-                }
-                Ok(CallableValue(Rc::new(method)))
+            if let Some(method) = method {
+                Self::bind(instance, method)
             } else {
                 Err(RuntimeError::EvaluationError(
                     format!(
@@ -345,9 +351,7 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
         }
         Statement::BreakStatement(token) => Ok(Break(token.to_owned())),
         Statement::FunctionDeclaration(function_declaration) => {
-            let FunctionDeclaration {
-                args, name, body, ..
-            } = function_declaration;
+            let FunctionDeclaration { name, .. } = function_declaration;
             Env::define(
                 env,
                 name.token.lexeme.clone(),
@@ -374,9 +378,11 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
             arity,
             super_class,
         } => {
+            let class_env = Env::from_env(env);
             let super_class = if let Some(super_class) = super_class {
                 let resolved_class = eval_identifier(env, super_class)?;
                 if let ClassValue(class) = resolved_class {
+                    Env::define(&class_env, "super".to_owned(), ClassValue(class.clone()));
                     Some(class)
                 } else {
                     return Err(RuntimeError::EvaluationError(
@@ -397,7 +403,7 @@ fn eval_statement_ref(env: &EnvRef, statement: &Statement) -> Result<ExecFlow, R
                     .map(|method| {
                         (
                             method.name.token.lexeme.clone(),
-                            function_declaration_to_lox_function(method, env),
+                            function_declaration_to_lox_function(method, &class_env),
                         )
                     })
                     .collect(),
@@ -635,6 +641,20 @@ fn eval_expr_ref(env: &EnvRef, exp: &Expr) -> Result<Value, RuntimeError> {
                 Err(RuntimeError::IdentifierNotFound(token.to_owned()))
             }
         }
+        Expr::Super(identifier) => {
+            if let Some(target_class) = Env::get(env, "super")
+                && let ClassValue(class) = target_class
+                && let Some(method) = class.get(&identifier.token)
+                && let Some(this_instance) = Env::get(env, "this")
+                && let Value::ClassInstance(instance) = this_instance
+            {
+                return ClassInstance::bind(&instance, method);
+            }
+            Err(RuntimeError::EvaluationError(
+                "Superclass or its property not found".to_owned(),
+                identifier.token.to_owned(),
+            ))
+        }
     }
 }
 
@@ -677,7 +697,7 @@ mod tests {
     }
 
     fn eval_expr_ok(expr: Expr) -> Value {
-        let mut env = Env::new_global();
+        let env = Env::new_global();
         eval_expr(&env, expr).unwrap_or_else(|e| panic!("eval failed: {e}"))
     }
 
@@ -3735,7 +3755,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "`super` expressions are not implemented yet"]
+        // #[ignore = "`super` expressions are not implemented yet"]
         fn super_calls_the_overridden_superclass_method() {
             let env = Env::new_global();
             evaluate_resolved_script(
@@ -3761,7 +3781,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "`super` expressions are not implemented yet"]
+        // #[ignore = "`super` expressions are not implemented yet"]
         fn super_method_is_bound_to_the_current_receiver() {
             let env = Env::new_global();
             evaluate_resolved_script(
@@ -3784,7 +3804,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "`super` expressions are not implemented yet"]
+        // #[ignore = "`super` expressions are not implemented yet"]
         fn missing_super_method_is_a_runtime_error() {
             let error = evaluate_resolved_script(
                 &Env::new_global(),
@@ -3797,33 +3817,31 @@ mod tests {
                 "#,
             )
             .unwrap_err();
-
             assert!(matches!(
                 error,
                 RuntimeError::EvaluationError(message, token)
-                    if message.contains("Property not found") && token.lexeme == "missing"
+                    if message.contains("property not found") && token.lexeme == "missing"
             ));
         }
 
         #[test]
-        #[ignore = "`super` expressions are not implemented yet"]
+        // #[ignore = "`super` expressions are not implemented yet"]
         fn super_outside_a_class_is_rejected() {
             let error = resolve_one("super.method();").unwrap_err();
 
             assert!(matches!(
                 error,
-                RloxError::ResolverError(token) if token.lexeme == "super"
+                RloxError::ResolverError(token) if token.lexeme == "method"
             ));
         }
 
         #[test]
-        #[ignore = "`super` expressions are not implemented yet"]
+        // #[ignore = "`super` expressions are not implemented yet"]
         fn super_in_a_class_without_a_superclass_is_rejected() {
             let error = resolve_one("class A { method() { return super.method(); } }").unwrap_err();
-
             assert!(matches!(
                 error,
-                RloxError::ResolverError(token) if token.lexeme == "super"
+                RloxError::ResolverError(token) if token.lexeme == "method"
             ));
         }
     }

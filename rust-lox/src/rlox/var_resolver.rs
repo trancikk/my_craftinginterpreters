@@ -4,6 +4,7 @@ use crate::rlox::parser::{
     Block, Expr, FunctionDeclaration, FunctionType, IdentifierExpr, Statement,
 };
 use crate::rlox::token::Token;
+use crate::rlox::var_resolver::ClassType::Inheritance;
 use crate::rlox::var_resolver::Resolution::{Global, Local};
 use std::cmp::PartialEq;
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ pub enum Resolution {
 pub(crate) enum ClassType {
     None,
     Class,
+    Inheritance,
 }
 
 pub(crate) struct Identifier {
@@ -129,13 +131,16 @@ impl Resolver {
                 super_class,
                 ..
             } => {
-                if let Some(super_class) = super_class {
+                let current_class = if let Some(super_class) = super_class {
                     if super_class.token.lexeme == name.token.lexeme {
                         return Err(ResolverError(super_class.token.to_owned()));
                     }
                     self.resolve_identifier(super_class)?;
-                }
-                self.current_class = ClassType::Class;
+                    Inheritance
+                } else {
+                    ClassType::Class
+                };
+                self.current_class = current_class;
                 self.declare_and_define(&name.token)?;
                 self.begin_scope();
                 for method in methods {
@@ -264,7 +269,12 @@ impl Resolver {
             }
             Expr::This(token) => {
                 if self.current_class == ClassType::None {
-                    return Err(RloxError::ResolverError(token.to_owned()));
+                    return Err(ResolverError(token.to_owned()));
+                }
+            }
+            Expr::Super(identifier) => {
+                if self.current_class != Inheritance {
+                    return Err(ResolverError(identifier.token.to_owned()));
                 }
             }
         }
@@ -431,6 +441,7 @@ mod tests {
                 expression_references(value, references);
             }
             Expr::This(_) => {}
+            Expr::Super(_) => {}
         }
     }
 

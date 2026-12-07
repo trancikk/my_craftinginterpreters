@@ -99,6 +99,7 @@ pub enum Statement {
 #[derive(Debug, PartialEq, Clone)]
 pub enum Expr {
     This(Token),
+    Super(IdentifierExpr),
     SyntaxLiteral(Literal),
     IdentifierExpression(IdentifierExpr),
     Binary {
@@ -219,7 +220,7 @@ impl<'src> Parser<'src> {
 
     fn parse_class_declaration(&mut self) -> Result<Statement, RloxError> {
         let name = self.consume(&Identifier, "Expected Class name identifier")?;
-        let super_class = if let Ok(brace) = self.match_and_return(&Less) {
+        let super_class = if let Ok(_) = self.match_and_return(&Less) {
             let identifier = self.consume(&Identifier, "Expected super class after < ")?;
             Some(IdentifierExpr {
                 token: identifier,
@@ -653,7 +654,6 @@ impl<'src> Parser<'src> {
 
     fn callable(&mut self) -> Result<Expr, RloxError> {
         let mut expr = self.primary()?;
-        // let next_token = self.peek()?.clone();
 
         loop {
             match self.peek()?.token_type {
@@ -733,6 +733,14 @@ impl<'src> Parser<'src> {
                 hops: Unresolved,
             })),
             This => Ok(Expr::This(next)),
+            TokenType::Super => {
+                self.consume(&Dot, "expected . after super")?;
+                let identifier = self.consume(&Identifier, "Expected identifier after super")?;
+                Ok(Expr::Super(IdentifierExpr {
+                    token: identifier,
+                    hops: Unresolved
+                }))
+            }
             False => Ok(Expr::SyntaxLiteral(Literal::False)),
             True => Ok(Expr::SyntaxLiteral(Literal::True)),
             Nil => Ok(Expr::SyntaxLiteral(Literal::Nil)),
@@ -4058,9 +4066,7 @@ pub(crate) mod tests {
                 name,
                 methods,
                 init,
-                arity,
-                static_methods,
-                super_class
+                ..
             } = statement
             else {
                 panic!("expected class declaration");
