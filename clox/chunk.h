@@ -10,7 +10,13 @@
 
 typedef enum {
     OP_RETURN,
-    OP_CONSTANT
+    OP_CONSTANT,
+    OP_CONSTANT_LONG,
+    OP_NEGATE,
+    OP_ADD,
+    OP_SUBSTRACT,
+    OP_MULTIPLY,
+    OP_DIVIDE
 } OpCode;
 
 typedef struct {
@@ -28,5 +34,7 @@ void writeChunk(Chunk *chunk, uint8_t byte, int line);
 void freeChunk(Chunk *chunk);
 
 int addConstant(Chunk *chunk, Value value);
+
+void writeConstant(Chunk *chunk, Value value, int line);
 
 #endif //CLOX_CHUNK_H

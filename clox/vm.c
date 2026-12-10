@@ -1,0 +1,104 @@
+//
+// Created by mypa0215 on 12/10/2026.
+//
+
+#include "vm.h"
+
+#include <stdio.h>
+#include "common.h"
+#include "debug.h"
+
+static VM vm;
+
+static void resetStack() {
+    vm.stackTop = vm.stack;
+}
+
+void initVM() {
+    resetStack();
+}
+
+void freeVM() {
+}
+
+void push(Value value) {
+    *vm.stackTop = value;
+    vm.stackTop++;
+}
+
+Value pop() {
+    vm.stackTop--;
+    return *vm.stackTop;
+}
+
+Value pop();
+
+static InterpretResult run() {
+#define READ_BYTE() (*vm.ip++)
+#define READ_CONSTANT() (vm.chunk->constants.values[READ_BYTE()])
+#define READ_CONSTANT_LONG() \
+        (vm.chunk->constants.values[ \
+            (vm.ip += 3, \
+            ((uint32_t)vm.ip[-3] << 16) | ((uint32_t)vm.ip[-2] << 8) | (uint32_t)vm.ip[-1]) \
+        ])
+#define BINARY_OP(op) \
+    do {\
+        double b = pop(); \
+        double a = pop(); \
+        push(a op b); \
+    } while (false)
+
+    for (;;) {
+#ifdef DEBUG_TRACE_EXECUTION
+        printf("          ");
+        for (Value *slot = vm.stack; slot < vm.stackTop; slot++) {
+            printf("[ ");
+            printValue(*slot);
+            printf(" ]");
+        }
+        printf("\n");
+        disassembleInstruction(vm.chunk, (int) (vm.ip - vm.chunk->code));
+#endif
+
+        uint8_t instruction;
+        switch (instruction = READ_BYTE()) {
+            case OP_ADD: BINARY_OP(+);
+                break;
+            case OP_SUBSTRACT: BINARY_OP(-);
+                break;
+            case OP_MULTIPLY: BINARY_OP(*);
+                break;
+            case OP_DIVIDE: BINARY_OP(/);
+                break;
+            case OP_NEGATE:
+                push(-pop());
+                break;
+            case OP_RETURN: {
+                printValue(pop());
+                printf("\n");
+                return INTERPRET_OK;
+            }
+            case OP_CONSTANT: {
+                Value constant = READ_CONSTANT();
+                push(constant);
+                break;
+            }
+            case OP_CONSTANT_LONG: {
+                Value constant = READ_CONSTANT_LONG();
+                printValue(constant);
+                printf("\n");
+                break;
+            }
+        }
+    }
+#undef READ_BYTE
+#undef READ_CONSTANT
+#undef READ_CONSTANT_LONG
+#undef BINARY_OP
+}
+
+InterpretResult interpret(Chunk *chunk) {
+    vm.chunk = chunk;
+    vm.ip = vm.chunk->code;
+    return run();
+}
