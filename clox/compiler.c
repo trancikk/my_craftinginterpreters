@@ -132,6 +132,9 @@ static void unary() {
     switch (operatorType) {
         case TOKEN_MINUS: emitByte(OP_NEGATE);
             break;
+        case TOKEN_BANG:
+            emitByte(OP_NOT);
+            break;
         default: return;
     }
 }
@@ -142,13 +145,36 @@ static void binary() {
     parsePrecedence((Precedence) rule->precedence + 1);
 
     switch (operatorType) {
-        case TOKEN_PLUS: emitByte(OP_ADD);
+        case TOKEN_PLUS:
+            emitByte(OP_ADD);
             break;
-        case TOKEN_MINUS: emitByte(OP_SUBSTRACT);
+        case TOKEN_MINUS:
+            emitByte(OP_SUBSTRACT);
             break;
-        case TOKEN_STAR: emitByte(OP_MULTIPLY);
+        case TOKEN_STAR:
+            emitByte(OP_MULTIPLY);
             break;
-        case TOKEN_SLASH: emitByte(OP_DIVIDE);
+        case TOKEN_SLASH:
+            emitByte(OP_DIVIDE);
+            break;
+        case TOKEN_EQUAL_EQUAL:
+            emitByte(OP_EQUAL);
+            break;
+        case TOKEN_BANG_EQUAL:
+            emitBytes(OP_EQUAL, OP_NOT);
+            break;
+        case TOKEN_GREATER:
+            emitByte(OP_GREATER);
+            break;
+        case TOKEN_GREATER_EQUAL:
+            // a >= b === ! (a < b)
+            emitBytes(OP_LESS, OP_NOT);
+            break;
+        case TOKEN_LESS:
+            emitByte(OP_LESS);
+            break;
+        case TOKEN_LESS_EQUAL:
+            emitBytes(OP_GREATER, OP_NOT);
             break;
         default: return;
     }
@@ -178,14 +204,14 @@ static ParseRule rules[] = {
     [TOKEN_SEMICOLON] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_SLASH] = {.prefix = NULL, .infix = binary, .precedence = PREC_FACTOR},
     [TOKEN_STAR] = {.prefix = NULL, .infix = binary, .precedence = PREC_FACTOR},
-    [TOKEN_BANG] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_BANG_EQUAL] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
+    [TOKEN_BANG] = {.prefix = unary, .infix = NULL, .precedence = PREC_NONE},
+    [TOKEN_BANG_EQUAL] = {.prefix = NULL, .infix = binary, .precedence = PREC_EQUALITY},
     [TOKEN_EQUAL] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_EQUAL_EQUAL] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_GREATER] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_GREATER_EQUAL] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_LESS] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_LESS_EQUAL] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
+    [TOKEN_EQUAL_EQUAL] = {.prefix = NULL, .infix = binary, .precedence = PREC_EQUALITY},
+    [TOKEN_GREATER] = {.prefix = NULL, .infix = binary, .precedence = PREC_EQUALITY},
+    [TOKEN_GREATER_EQUAL] = {.prefix = NULL, .infix = binary, .precedence = PREC_EQUALITY},
+    [TOKEN_LESS] = {.prefix = NULL, .infix = binary, .precedence = PREC_EQUALITY},
+    [TOKEN_LESS_EQUAL] = {.prefix = NULL, .infix = binary, .precedence = PREC_EQUALITY},
     [TOKEN_IDENTIFIER] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_STRING] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_NUMBER] = {.prefix = number, .infix = NULL, .precedence = PREC_NONE},

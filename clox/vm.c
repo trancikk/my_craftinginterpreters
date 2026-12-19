@@ -52,6 +52,10 @@ static void runtimeError(const char *format, ...) {
     resetStack();
 }
 
+static bool isFalsey(const Value value) {
+    return IS_NIL(value) || (IS_BOOL(value) && !AS_BOOL(value));
+}
+
 static InterpretResult run() {
 #define READ_BYTE() (*vm.ip++)
 #define READ_CONSTANT() (vm.chunk->constants.values[READ_BYTE()])
@@ -121,6 +125,20 @@ static InterpretResult run() {
             case OP_TRUE: push(BOOL_VAL(true));
                 break;
             case OP_FALSE: push(BOOL_VAL(false));
+                break;
+            case OP_NOT:
+                push(BOOL_VAL(isFalsey(pop())));
+                break;
+            case OP_EQUAL:
+                const Value a = pop();
+                const Value b = pop();
+                push(BOOL_VAL(valuesEqual(a, b)));
+                break;
+            case OP_GREATER:
+                BINARY_OP(BOOL_VAL, >);
+                break;
+            case OP_LESS:
+                BINARY_OP(BOOL_VAL, <);
                 break;
         }
     }

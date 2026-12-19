@@ -16,10 +16,14 @@ typedef enum {
     OP_TRUE,
     OP_FALSE,
     OP_NEGATE,
+    OP_EQUAL,
+    OP_GREATER,
+    OP_LESS,
     OP_ADD,
     OP_SUBSTRACT,
     OP_MULTIPLY,
-    OP_DIVIDE
+    OP_DIVIDE,
+    OP_NOT
 } OpCode;
 
 typedef struct {
