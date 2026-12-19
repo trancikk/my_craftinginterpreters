@@ -112,7 +112,7 @@ static void parsePrecedence(const Precedence precedence) {
 
 static void number() {
     const double value = strtod(parser.previous.start, NULL);
-    emitConstant(value);
+    emitConstant(NUMBER_VAL(value));
 }
 
 static void expression() {
@@ -154,6 +154,18 @@ static void binary() {
     }
 }
 
+static void literal() {
+    switch (parser.previous.tokenType) {
+        case TOKEN_FALSE: emitByte(OP_FALSE);
+            break;
+        case TOKEN_NIL: emitByte(OP_NIL);
+            break;
+        case TOKEN_TRUE: emitByte(OP_TRUE);
+            break;
+        default: return;
+    }
+}
+
 static ParseRule rules[] = {
     [TOKEN_LEFT_PAREN] = {.prefix = grouping, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_RIGHT_PAREN] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
@@ -180,17 +192,17 @@ static ParseRule rules[] = {
     [TOKEN_AND] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_CLASS] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_ELSE] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_FALSE] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
+    [TOKEN_FALSE] = {.prefix = literal, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_FOR] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_FUN] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_IF] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_NIL] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
+    [TOKEN_NIL] = {.prefix = literal, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_OR] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_PRINT] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_RETURN] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_SUPER] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_THIS] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_TRUE] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
+    [TOKEN_TRUE] = {.prefix = literal, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_VAR] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_WHILE] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_ERROR] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
