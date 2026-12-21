@@ -17,7 +17,7 @@ void initChunk(Chunk *chunk) {
 
 void writeChunk(Chunk *chunk, uint8_t byte, int line) {
     if (chunk->capacity < chunk->count + 1) {
-        int oldCapacity = chunk->capacity;
+        const int oldCapacity = chunk->capacity;
         chunk->capacity = GROW_CAPACITY(oldCapacity);
         chunk->code = GROW_ARRAY(uint8_t, chunk->code, oldCapacity, chunk->capacity);
         chunk->lines = GROW_ARRAY(int, chunk->lines, oldCapacity, chunk->capacity);
@@ -34,13 +34,13 @@ void freeChunk(Chunk *chunk) {
     initChunk(chunk);
 }
 
-int addConstant(Chunk *chunk, Value value) {
+int addConstant(Chunk *chunk, const Value value) {
     writeValueArray(&chunk->constants, value);
     return chunk->constants.count - 1;
 }
 
-void writeConstant(Chunk *chunk, Value value, int line) {
-    int index = addConstant(chunk, value);
+void writeConstant(Chunk *chunk, const Value value, const int line) {
+    const int index = addConstant(chunk, value);
     // if constant amount is more than 255 - 8 bit, its address will take more than 1 byte
     if (index >= 255) {
         writeChunk(chunk, OP_CONSTANT_LONG, line);

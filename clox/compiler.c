@@ -9,6 +9,7 @@
 #include "scanner.h"
 #include "common.h"
 #include "debug.h"
+#include "object.h"
 
 static Parser parser;
 static Chunk *compilingChunk;
@@ -17,7 +18,7 @@ static Chunk *currentChunk() {
     return compilingChunk;
 }
 
-static void errrorAt(const Token *token, const char *message) {
+static void errorAt(const Token *token, const char *message) {
     if (parser.panicMode) return;
 
     parser.panicMode = true;
@@ -35,11 +36,11 @@ static void errrorAt(const Token *token, const char *message) {
 }
 
 static void error(const char *messge) {
-    errrorAt(&parser.previous, messge);
+    errorAt(&parser.previous, messge);
 }
 
 static void errorAtCurrent(const char *messge) {
-    errrorAt(&parser.current, messge);
+    errorAt(&parser.current, messge);
 }
 
 static void advance() {
@@ -192,6 +193,10 @@ static void literal() {
     }
 }
 
+static void string() {
+    emitConstant(OBJ_VAL(copyString(parser.previous.start +1, parser.previous.length - 2)));
+}
+
 static ParseRule rules[] = {
     [TOKEN_LEFT_PAREN] = {.prefix = grouping, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_RIGHT_PAREN] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
@@ -213,7 +218,7 @@ static ParseRule rules[] = {
     [TOKEN_LESS] = {.prefix = NULL, .infix = binary, .precedence = PREC_EQUALITY},
     [TOKEN_LESS_EQUAL] = {.prefix = NULL, .infix = binary, .precedence = PREC_EQUALITY},
     [TOKEN_IDENTIFIER] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
-    [TOKEN_STRING] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
+    [TOKEN_STRING] = {.prefix = string, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_NUMBER] = {.prefix = number, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_AND] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
     [TOKEN_CLASS] = {.prefix = NULL, .infix = NULL, .precedence = PREC_NONE},
