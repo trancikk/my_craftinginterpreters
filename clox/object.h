@@ -13,6 +13,7 @@ typedef enum {
 
 struct Obj {
     ObjType type;
+    Obj *next;
 };
 
 struct ObjString {
@@ -30,7 +31,9 @@ static inline bool isObjType(const Value value, const ObjType type) {
     return IS_OBJ(value) && AS_OBJ(value)->type == type;
 }
 
-ObjString* copyString(const char* chars, int length);
+ObjString *copyString(const char *chars, int length);
+
+ObjString *takeString(char *chars, int lenght);
 
 void printObject(Value value);
 

@@ -6,11 +6,15 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
+
 #include "common.h"
 #include "compiler.h"
 #include "debug.h"
+#include "memory.h"
+#include "object.h"
 
-static VM vm;
+VM vm;
 
 static void resetStack() {
     vm.stackTop = vm.stack;
@@ -18,12 +22,14 @@ static void resetStack() {
 
 void initVM() {
     resetStack();
+    vm.objects = NULL;
 }
 
 void freeVM() {
+    freeObjects();
 }
 
-void push(Value value) {
+void push(const Value value) {
     *vm.stackTop = value;
     vm.stackTop++;
 }
@@ -54,6 +60,20 @@ static void runtimeError(const char *format, ...) {
 
 static bool isFalsey(const Value value) {
     return IS_NIL(value) || (IS_BOOL(value) && !AS_BOOL(value));
+}
+
+static void concat() {
+    const auto b = AS_STRING(pop());
+    const auto a = AS_STRING(pop());
+
+    const int length = a->length + b->length;
+    const auto chars = ALLOCATE(char, length+1);
+    memcpy(chars, a->chars, a->length);
+    memcpy(chars + a->length, b->chars, b->length);
+    chars[length] = '\0';
+
+    ObjString *result = takeString(chars, length);
+    push(OBJ_VAL(result));
 }
 
 static InterpretResult run() {
@@ -89,8 +109,14 @@ static InterpretResult run() {
 
         uint8_t instruction;
         switch (instruction = READ_BYTE()) {
-            case OP_ADD: BINARY_OP(NUMBER_VAL, +);
+            case OP_ADD: {
+                if (IS_STRING(peek(0)) && IS_STRING(peek(1))) {
+                    concat();
+                } else {
+                    BINARY_OP(NUMBER_VAL, +);
+                }
                 break;
+            }
             case OP_SUBSTRACT: BINARY_OP(NUMBER_VAL, -);
                 break;
             case OP_MULTIPLY: BINARY_OP(NUMBER_VAL, *);
